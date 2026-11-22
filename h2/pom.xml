@@ -8,7 +8,7 @@
   <packaging>jar</packaging>
   <name>H2 Database Engine</name>
   <url>https://h2database.com</url>
-  <description>H2 Database Engine</description>
+  <description>H2 Database Engine Over LMDB</description>
 
   <licenses>
     <license>
@@ -24,7 +24,7 @@
   </licenses>
 
   <scm>
-    <connection>scm:git:https://github.com/h2database/h2database</connection>
+    <connection>scm:git:https://github.com/forchid/h2mdb</connection>
     <url>https://github.com/h2database/h2database</url>
   </scm>
 
@@ -49,6 +49,7 @@
     <jakarta.servlet.version>5.0.0</jakarta.servlet.version>
     <slf4j.version>2.0.7</slf4j.version>
     <nashorn.version>15.4</nashorn.version>
+    <lmdbjava.version>0.9.3</lmdbjava.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
 
@@ -112,6 +113,12 @@
       <groupId>org.locationtech.jts</groupId>
       <artifactId>jts-core</artifactId>
       <version>${jts.version}</version>
+    </dependency>
+    
+    <dependency>
+      <groupId>org.lmdbjava</groupId>
+      <artifactId>lmdbjava</artifactId>
+      <version>${lmdbjava.version}</version>
     </dependency>
     <!-- END COMPILE DEPENDENCIES !-->
 
