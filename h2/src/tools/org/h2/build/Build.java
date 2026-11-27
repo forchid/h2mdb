@@ -73,6 +73,11 @@ public class Build extends BuildBase {
     private static final String NASHORN_VERSION = "15.4";
 
     private static final String LMDBJAVA_VERSION = "0.9.3";
+    private static final String LMDBJAVA_NATIVE_VERSION = "0.9.33-5";
+    private static final String JNR_FFI_VERSION = "2.2.18";
+    private static final String JNR_CONSTANTS_VERSION = "0.10.4";
+    private static final String JFFI_VERSION = "1.3.14";
+    private static final String JFFI_NATIVE_PACKAGING = "native";
 
     private boolean filesMissing;
 
@@ -171,6 +176,11 @@ public class Build extends BuildBase {
                 File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar" +
                 File.pathSeparator + "ext/asm-" + ASM_VERSION + ".jar" +
                 File.pathSeparator + "ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar" +
+                File.pathSeparator + "ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING +".jar" +
                 File.pathSeparator + javaToolsJar;
         FileList files = files("src/main");
         StringList args = args("-Xlint:unchecked", "-d", "temp", "-sourcepath", "src/main", "-classpath", classpath);
@@ -426,6 +436,21 @@ public class Build extends BuildBase {
         downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
                 "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
                 "9ec5efd6f49d554e5a6675a30ece0f840da126fd");
+        downloadUsingMaven("ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar",
+                "org.lmdbjava", "native", LMDBJAVA_NATIVE_VERSION,
+                "1c0e104f216fd840cdb7b17af3e98c1051f80b9f");
+        downloadUsingMaven("ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar",
+                "com.github.jnr", "jnr-ffi", JNR_FFI_VERSION,
+                "7560cca3ad3136688e5553add7ea9ae59e7ca3ee");
+        downloadUsingMaven("ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar",
+                "com.github.jnr", "jnr-constants", JNR_CONSTANTS_VERSION,
+                "09f6f23763bf40ea7b56391791f574174914430a");
+        downloadUsingMaven("ext/jffi-" + JFFI_VERSION + ".jar",
+                "com.github.jnr", "jffi", JFFI_VERSION,
+                "e12b6a40e6d7cb7489cb28cd299d855bad277d54");
+        downloadUsingMaven("ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING +".jar",
+                "com.github.jnr", "jffi", JFFI_VERSION,
+                "c70bd3559a580d6bb4f0e1b63c00ce98618fff15", JFFI_NATIVE_PACKAGING);
     }
 
     private void downloadOrVerify(String target, String group, String artifact,
@@ -469,6 +494,24 @@ public class Build extends BuildBase {
         downloadUsingMaven("ext/asm-tree-" + ASM_VERSION + ".jar",
                 "org.ow2.asm", "asm-tree", ASM_VERSION,
                 "fd33c8b6373abaa675be407082fdfda35021254a");
+        downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
+                "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
+                "9ec5efd6f49d554e5a6675a30ece0f840da126fd");
+        downloadUsingMaven("ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar",
+                "org.lmdbjava", "native", LMDBJAVA_NATIVE_VERSION,
+                "1c0e104f216fd840cdb7b17af3e98c1051f80b9f");
+        downloadUsingMaven("ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar",
+                "com.github.jnr", "jnr-ffi", JNR_FFI_VERSION,
+                "7560cca3ad3136688e5553add7ea9ae59e7ca3ee");
+        downloadUsingMaven("ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar",
+                "com.github.jnr", "jnr-constants", JNR_CONSTANTS_VERSION,
+                "09f6f23763bf40ea7b56391791f574174914430a");
+        downloadUsingMaven("ext/jffi-" + JFFI_VERSION + ".jar",
+                "com.github.jnr", "jffi", JFFI_VERSION,
+                "e12b6a40e6d7cb7489cb28cd299d855bad277d54");
+        downloadUsingMaven("ext/jffi-" + JFFI_VERSION + "-native.jar",
+                "com.github.jnr", "jffi", JFFI_VERSION,
+                "c70bd3559a580d6bb4f0e1b63c00ce98618fff15", "native");
     }
 
     private static String getVersion() {
@@ -922,6 +965,12 @@ public class Build extends BuildBase {
                 File.pathSeparator + "ext/slf4j-api-" + SLF4J_VERSION + ".jar" +
                 File.pathSeparator + "ext/slf4j-nop-" + SLF4J_VERSION + ".jar" +
                 File.pathSeparator + "ext/asm-" + ASM_VERSION + ".jar" +
+                File.pathSeparator + "ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar" +
+                File.pathSeparator + "ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING + ".jar" +
                 File.pathSeparator + javaToolsJar;
         cp = addNashornJavaScriptEngineIfNecessary(cp);
         int version = getJavaVersion();

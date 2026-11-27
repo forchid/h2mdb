@@ -136,7 +136,8 @@ public class ConnectionInfo implements Cloneable {
                 "NO_UPGRADE", //
                 "PASSWORD", "PASSWORD_HASH", //
                 "RECOVER_TEST", //
-                "USER" //
+                "USER", //
+                "MDB_STORE", //
         };
         HashSet<String> set = new HashSet<>(128);
         set.addAll(SetTypes.getTypes());

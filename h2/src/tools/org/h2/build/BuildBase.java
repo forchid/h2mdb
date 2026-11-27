@@ -578,14 +578,19 @@ public class BuildBase {
      * @param sha1Checksum the SHA-1 checksum or null
      */
     protected void downloadUsingMaven(String target, String group,
-            String artifact, String version, String sha1Checksum) {
+                                      String artifact, String version, String sha1Checksum) {
+        downloadUsingMaven(target, group, artifact, version, sha1Checksum, null);
+    }
+
+    protected void downloadUsingMaven(String target, String group,
+            String artifact, String version, String sha1Checksum, String packaging) {
         String repoDir = "https://repo.maven.apache.org/maven2";
         Path targetFile = Paths.get(target);
         if (Files.exists(targetFile)) {
             return;
         }
         String repoFile = group.replace('.', '/') + "/" + artifact + "/" + version + "/"
-                + artifact + "-" + version + ".jar";
+                + artifact + "-" + version + (packaging == null? "": "-"+ packaging) + ".jar";
         mkdirs(targetFile.toAbsolutePath().getParent());
         Path localMavenDir = Paths.get(getLocalMavenDir());
         if (Files.isDirectory(localMavenDir)) {
