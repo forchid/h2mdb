@@ -72,6 +72,8 @@ public class Build extends BuildBase {
 
     private static final String NASHORN_VERSION = "15.4";
 
+    private static final String LMDBJAVA_VERSION = "0.9.3";
+
     private boolean filesMissing;
 
     /**
@@ -168,6 +170,7 @@ public class Build extends BuildBase {
                 File.pathSeparator + "ext/org.osgi.service.jdbc-" + OSGI_JDBC_VERSION + ".jar" +
                 File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar" +
                 File.pathSeparator + "ext/asm-" + ASM_VERSION + ".jar" +
+                File.pathSeparator + "ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar" +
                 File.pathSeparator + javaToolsJar;
         FileList files = files("src/main");
         StringList args = args("-Xlint:unchecked", "-d", "temp", "-sourcepath", "src/main", "-classpath", classpath);
@@ -420,6 +423,9 @@ public class Build extends BuildBase {
         downloadUsingMaven("ext/apiguardian-api-" + APIGUARDIAN_VERSION + ".jar",
                 "org.apiguardian", "apiguardian-api", APIGUARDIAN_VERSION,
                 "a231e0d844d2721b0fa1b238006d15c6ded6842a");
+        downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
+                "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
+                "9ec5efd6f49d554e5a6675a30ece0f840da126fd");
     }
 
     private void downloadOrVerify(String target, String group, String artifact,
