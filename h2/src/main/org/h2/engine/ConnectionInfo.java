@@ -461,7 +461,8 @@ public class ConnectionInfo implements Cloneable {
                 // but we consider it absolute
                 throw DbException.get(ErrorCode.URL_RELATIVE_TO_CWD, originalURL);
             }
-            String suffix = Constants.SUFFIX_MV_FILE;
+            String suffix = getProperty("MDB_STORE", false)?
+                    Constants.SUFFIX_MDB_FILE: Constants.SUFFIX_MV_FILE;
             String n = FileUtils.toRealPath(name + suffix);
             String fileName = FileUtils.getName(n);
             if (fileName.length() < suffix.length() + 1) {

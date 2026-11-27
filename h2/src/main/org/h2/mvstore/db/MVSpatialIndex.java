@@ -103,7 +103,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
         MVRTreeMap.Builder<VersionedValue<Value>> mapBuilder =
                 new MVRTreeMap.Builder<VersionedValue<Value>>().
                 valueType(valueType);
-        spatialMap = db.getStore().getMvStore().openMap(mapName, mapBuilder);
+        spatialMap = ((Store)db.getStore()).getMvStore().openMap(mapName, mapBuilder);
         Transaction t = mvTable.getTransactionBegin();
         dataMap = t.openMapX(spatialMap);
         dataMap.map.setVolatile(!table.isPersistData() || !indexType.isPersistent());
@@ -302,7 +302,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
     public void remove(SessionLocal session) {
         TransactionMap<Spatial, Value> map = getMap(session);
         if (!map.isClosed()) {
-            Transaction t = session.getTransaction();
+            Transaction t = (Transaction) session.getTransaction();
             t.removeMap(map);
         }
     }
@@ -347,7 +347,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
         if (session == null) {
             return dataMap;
         }
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction) session.getTransaction();
         return dataMap.getInstance(t);
     }
 

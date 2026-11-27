@@ -1,0 +1,1204 @@
+/*
+ * Copyright 2004-2026 H2 Group. Multiple-Licensed under the MPL 2.0,
+ * and the EPL 1.0 (https://h2database.com/html/license.html).
+ * Initial Developer: H2 Group
+ */
+package org.h2.test.mdb;
+
+import org.h2.mdbstore.MDBCursor;
+import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBStore;
+import org.h2.mvstore.type.DataType;
+import org.h2.mvstore.type.ObjectDataType;
+import org.h2.mvstore.type.StringDataType;
+import org.h2.store.fs.FileUtils;
+import org.h2.test.TestBase;
+import org.h2.test.store.RowDataType;
+import org.lmdbjava.Dbi;
+import org.lmdbjava.LmdbException;
+
+import java.io.File;
+import java.util.*;
+import java.util.Map.Entry;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * Tests the MDBStore.
+ */
+public class TestMDBStore extends TestBase {
+
+    /**
+     * Run just this test.
+     *
+     * @param a ignored
+     */
+    public static void main(String... a) throws Exception {
+        TestBase test = TestBase.createCaller().init();
+        test.config.traceTest = true;
+        test.config.big = true;
+        test.testFromMain();
+    }
+
+    @Override
+    public void test() throws Exception {
+        testRemoveMapCommit();
+        testRemoveMapRollback();
+        testVolatileMap();
+        testVolatileMapRollback();
+        testEntrySet();
+        testRemoveMap();
+        testRollback();
+        testIsEmpty();
+        testCompactFully();
+        testAtomicOperations();
+        testRecreateMap();
+        testCustomMapType();
+        testConcurrentOpen();
+        testConcurrentOpenMap();
+        testCursor();
+        testCursorReverse();
+        testMinMaxNextKey();
+        testObjects();
+        testExample();
+        testExampleMvcc();
+        testOpenStoreCloseLoop();
+        testFastDelete();
+        testInMemory();
+        testLargeImport();
+        testBtreeStore();
+        testRandom();
+        testKeyValueClasses();
+        testIterate();
+        testIterateReverse();
+        testCloseTwice();
+        testSimple();
+
+        // longer running tests
+        testLargerThan2G();
+    }
+
+    private void testRemoveMapCommit() {
+        Consumer<MDBStore> testIt = store -> {
+            MDBMap<String, String> map = store.openMap("test");
+            assertTrue(store.hasMap("test"));
+            map.put("1", "Hello");
+            store.commit();
+            store.removeMap(map);
+            assertFalse(store.hasMap("test"));
+            store.commit();
+            assertFalse(store.hasMap("test"));
+            map = store.openMap("test");
+            // The data was deleted.
+            assertNull(map.get("1"));
+        };
+
+        try (MDBStore store = new MDBStore.Builder().open()) {
+            testIt.accept(store);
+        }
+
+        FileUtils.createDirectories(getTestDir(""));
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.createDirectories(getBaseDir());
+        FileUtils.delete(fileName);
+        try (MDBStore store = new MDBStore.Builder()
+                .fileName(fileName).open()) {
+            testIt.accept(store);
+        }
+    }
+
+    private void testRemoveMapRollback() {
+        Consumer<MDBStore> testIt = store -> {
+            MDBMap<String, String> map = store.openMap("test");
+            assertTrue(store.hasMap("test"));
+            map.put("1", "Hello");
+            store.commit();
+            store.removeMap(map);
+            assertFalse(store.hasMap("test"));
+            store.rollback();
+            assertTrue(store.hasMap("test"));
+            map = store.openMap("test");
+            // The data will get back alive.
+            assertEquals("Hello", map.get("1"));
+        };
+
+        try (MDBStore store = new MDBStore.Builder().open()) {
+            testIt.accept(store);
+        }
+
+        FileUtils.createDirectories(getTestDir(""));
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.createDirectories(getBaseDir());
+        FileUtils.delete(fileName);
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).open()) {
+            testIt.accept(store);
+        }
+    }
+
+    private void testVolatileMap() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        String mapName = "test";
+
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            MDBMap<String, String> map = store.openMap(mapName);
+            assertFalse(map.isVolatile());
+            map.setVolatile(true);
+            assertTrue(map.isVolatile());
+            map.put("1", "Hello");
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            store.commit();
+        }
+
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            {
+                assertTrue(store.hasMap(mapName));
+                MDBMap<String, String> map = store.openMap(mapName);
+                assertTrue(map.isVolatile());
+                assertNull(map.get("1"));
+                assertEquals(0, map.size());
+
+                map.setVolatile(false);
+                map.put("1", "Hello");
+                assertEquals("Hello", map.get("1"));
+                assertEquals(1, map.size());
+            }
+
+            store.executeRead(() -> {
+                assertTrue(store.hasMap(mapName));
+                MDBMap<String, String> map = store.getMap(mapName);
+                assertFalse(map.isVolatile());
+                assertEquals("Hello", map.get("1"));
+                assertEquals(1, map.size());
+            });
+        }
+
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            assertTrue(store.hasMap(mapName));
+            MDBMap<String, String> map = store.openMap(mapName);
+            assertFalse(map.isVolatile());
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+        }
+    }
+
+    private void testVolatileMapRollback() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        String mapName = "test";
+
+        // 1. volatile -> non-volatile
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            MDBMap<String, String> map = store.openMap(mapName);
+            assertFalse(map.isVolatile());
+            map.setVolatile(true);
+            assertTrue(map.isVolatile());
+            map.put("1", "Hello");
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            store.commit();
+
+            map = store.getMap(mapName);
+            assertTrue(map.isVolatile());
+            map.setVolatile(false);
+            assertFalse(map.isVolatile());
+            map.put("1", "Hello");
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            store.rollback();
+
+            assertNull(map.get("1"));
+            assertEquals(0, map.size());
+            assertTrue(map.isVolatile());
+            store.rollback();
+        }
+
+        // 2. non-volatile -> volatile
+        try (MDBStore store = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            MDBMap<String, String> map = store.openMap(mapName);
+            assertTrue(map.isVolatile());
+            map.setVolatile(false);
+            assertFalse(map.isVolatile());
+            map.put("1", "Hello");
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            store.commit();
+
+            map = store.getMap(mapName);
+            assertFalse(map.isVolatile());
+            map.setVolatile(true);
+            assertTrue(map.isVolatile());
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            store.rollback();
+
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
+            assertFalse(map.isVolatile());
+        }
+    }
+
+    private void testEntrySet() {
+        try (MDBStore s = new MDBStore.Builder().open()) {
+            MDBMap<Integer, Integer> map = s.openMap("data");
+            for (int i = 0; i < 20; i++) {
+                map.put(i, i * 10);
+            }
+            int next = 0;
+            for (Entry<Integer, Integer> e : map.entrySet()) {
+                assertEquals(next, e.getKey().intValue());
+                assertEquals(next * 10, e.getValue().intValue());
+                next++;
+            }
+        }
+    }
+
+    private void testRemoveMap() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = new MDBStore.Builder().
+            fileName(fileName).
+            open()) {
+            MDBMap<Integer, Integer> map = s.openMap("data");
+            map.put(1, 1);
+            assertEquals(1, map.get(1).intValue());
+            s.commit();
+
+            s.removeMap(map);
+            s.commit();
+
+            map = s.openMap("data");
+            assertTrue(map.isEmpty());
+            map.put(2, 2);
+        }
+    }
+
+    private void testIsEmpty() {
+        try (MDBStore s = new MDBStore.Builder().open()) {
+            Map<Integer, byte[]> m = s.openMap("data");
+            m.put(1, new byte[50]);
+            m.put(2, new byte[50]);
+            m.put(3, new byte[50]);
+            m.remove(1);
+            m.remove(2);
+            m.remove(3);
+            assertEquals(0, m.size());
+            assertTrue(m.isEmpty());
+        }
+    }
+
+    private void testCompactFully() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            MDBMap<Integer, String> m;
+            for (int i = 0; i < 100; i++) {
+                m = s.openMap("data" + i);
+                m.put(0, "Hello World");
+                s.commit();
+            }
+            for (int i = 0; i < 100; i += 2) {
+                m = s.openMap("data" + i);
+                s.removeMap(m);
+                s.commit();
+            }
+            File file = new File(fileName);
+            long sizeOld = file.length();
+            s.close(10);
+            long sizeNew = file.length();
+            assertTrue("old: " + sizeOld + " new: " + sizeNew,
+                    sizeNew > 0 && sizeNew < sizeOld);
+        }
+    }
+
+    private void testAtomicOperations() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = new MDBStore.Builder().
+                fileName(fileName).
+                open()) {
+            MDBMap<Integer, byte[]> m = s.openMap("data");
+
+            // putIfAbsent
+            assertNull(m.putIfAbsent(1, new byte[1]));
+            assertEquals(1, m.putIfAbsent(1, new byte[2]).length);
+            assertEquals(1, m.get(1).length);
+
+            // replace
+            assertNull(m.replace(2, new byte[2]));
+            assertNull(m.get(2));
+            assertEquals(1, m.replace(1, new byte[2]).length);
+            assertEquals(2, m.replace(1, new byte[3]).length);
+            assertEquals(3, m.replace(1, new byte[1]).length);
+
+            // replace with oldValue
+            assertFalse(m.replace(1, new byte[2], new byte[10]));
+            assertTrue(m.replace(1, new byte[1], new byte[2]));
+            assertTrue(m.replace(1, new byte[2], new byte[1]));
+
+            // remove
+            assertFalse(m.remove(2, new byte[1]));
+            assertFalse(m.remove(2, new byte[2]));
+            assertFalse(m.remove(1, new byte[] {0, 1}));
+            assertFalse(m.remove(1, new byte[2]));
+            assertTrue(m.remove(1, new byte[1]));
+            assertFalse(m.remove(1, new byte[1]));
+        }
+        FileUtils.delete(fileName);
+    }
+
+    private void testRecreateMap() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, Integer> m = s.openMap("test");
+            m.put(1, 1);
+            s.commit();
+            s.removeMap(m);
+            s.commit();
+        }
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, Integer> m = s.openMap("test");
+            assertNull(m.get(1));
+        }
+    }
+
+    private void testCustomMapType() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            Map<Long, Long> seq = s.openMap("data", new SeqMap.Builder());
+            StringBuilder buff = new StringBuilder();
+            for (long x : seq.keySet()) {
+                buff.append(x).append(';');
+            }
+            assertEquals("1;2;3;4;5;6;7;8;9;10;", buff.toString());
+        }
+    }
+
+    private void testConcurrentOpen() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        String mapName = "test", volatileName = "test-v";
+        for (boolean readOnly: new boolean[] {false, true, true, false}){
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch startSignal = new CountDownLatch(1);
+            CountDownLatch stopSignal = new CountDownLatch(3);
+            Supplier<Exception> openStore = () -> {
+                try {
+                    startSignal.await();
+                    try (MDBStore s = readOnly? MDBStore.openRead(fileName):
+                                                MDBStore.open(fileName)) {
+                        counter.incrementAndGet();
+                        s.openMap(mapName);
+                        s.commit();
+                        stopSignal.await();
+                    }
+                } catch (InterruptedException ignore) {
+                    Thread.currentThread().interrupt();
+                    stopSignal.countDown();
+                } catch (Exception e) {
+                    stopSignal.countDown();
+                    return e;
+                }
+                return null;
+            };
+            CompletableFuture<Exception> f1 = Utils.concSupplyAsync(openStore);
+            CompletableFuture<Exception> f2 = Utils.concSupplyAsync(openStore);
+            CompletableFuture<Exception> f3 = Utils.concSupplyAsync(openStore);
+            startSignal.countDown();
+            Exception e = openStore.get();
+            assertTrue(e == null || e instanceof LmdbException);
+            e = f1.join();
+            assertTrue(e == null || e instanceof LmdbException);
+            e = f2.join();
+            assertTrue(e == null || e instanceof LmdbException);
+            e = f3.join();
+            assertTrue(e == null || e instanceof LmdbException);
+            assertEquals(1, counter.get());
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            assertThrows(LmdbException.class,
+                    () -> MDBStore.open(fileName).close());
+            assertThrows(LmdbException.class,
+                    () -> MDBStore.openRead(fileName).close());
+            assertFalse(s.isReadOnly());
+            Map<Integer, String> m = s.openMap(mapName);
+            m.put(1, "Hello");
+            assertEquals("Hello", m.get(1));
+
+            MDBMap<String, Integer> v = s.openMap(volatileName);
+            v.setVolatile(true);
+            v.put("Hello", 1);
+            assertEquals((Integer) 1, v.get("Hello"));
+            s.commit();
+        }
+
+        try (MDBStore s = MDBStore.openRead(fileName)) {
+            assertTrue(s.isReadOnly());
+            Map<Integer, String> m = s.openMap(mapName);
+            assertEquals("Hello", m.get(1));
+            assertNull(m.get(2));
+
+            MDBMap<String, Integer> v = s.openMap(volatileName);
+            assertTrue(v.isVolatile());
+            assertNull(v.get("Hello"));
+            assertTrue(v.equals(s.openMap(volatileName)));
+            s.commit();
+
+            assertTrue(v.equals(s.openMap(volatileName)));
+            Utils.concRunAsync(() -> s.executeRead(() -> {
+                MDBMap<String, Integer> v2 = s.openMap(volatileName);
+                assertTrue(v2.isVolatile());
+                assertNull(v2.get("Hello"));
+                assertTrue(v == v2);
+            })).join();
+        }
+    }
+
+    private void testConcurrentOpenMap() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        String mapName = "test";
+        AtomicInteger counter = new AtomicInteger();
+
+        for (boolean readOnly : new boolean[]{false, true, true, false}) {
+            try (MDBStore s = readOnly? MDBStore.openRead(fileName):
+                                        MDBStore.open(fileName)) {
+                CountDownLatch startSignal = new CountDownLatch(1);
+                AtomicInteger writeToRead = new AtomicInteger();
+                Supplier<MDBMap<Integer, String>> openMap = () -> {
+                    MDBMap<Integer, String> m = null;
+                    try {
+                        startSignal.await();
+
+                        if (!s.isReadOnly() && writeToRead.compareAndSet(1, 2)) {
+                            // Give a read txn in readwrite store.
+                            s.beginRead();
+                        }
+                        writeToRead.compareAndSet(0, 1);
+
+                        m = s.openMap(mapName);
+                        int n = 10;
+                        for (int i = 0; i < n; i++) {
+                            MDBMap<Integer, String> mi = s.openMap(mapName + "-"+ i);
+                            assertEquals(mapName+ "-"+ i, mi.getName());
+                            if (counter.compareAndSet(0, 2)) {
+                                // The 1st thread only creates 2 maps, and
+                                // the rest created by others.
+                                break;
+                            }
+                            if (counter.compareAndSet(2, 3)) {
+                                // The 2nd thread only creates 1 map, and
+                                // the rest created by others.
+                                break;
+                            }
+                            if (!counter.compareAndSet(n + 1, n + 1)) {
+                                counter.incrementAndGet();
+                                s.commit();
+                            }
+                        }
+                        s.commit();
+                    } catch (InterruptedException ignore) {
+                        Thread.currentThread().interrupt();
+                    } catch (Exception e) {
+                        assertTrue(e instanceof Dbi.KeyNotFoundException);
+                    }
+
+                    return m;
+                };
+                CompletableFuture<MDBMap<Integer, String>> f1 = Utils.concSupplyAsync(openMap);
+                CompletableFuture<MDBMap<Integer, String>> f2 = Utils.concSupplyAsync(openMap);
+                CompletableFuture<MDBMap<Integer, String>> f3 = Utils.concSupplyAsync(openMap);
+                startSignal.countDown();
+                MDBMap<Integer, String> m = openMap.get();
+                assertNotNull(m);
+                assertTrue(m == f1.join());
+                assertTrue(m == f2.join());
+                assertTrue(m == f3.join());
+                assertEquals(11, counter.get());
+            }
+        }
+    }
+
+    private static void sleep(long ms) {
+        // on Windows, need to sleep in some cases,
+        // mainly because the milliseconds resolution of
+        // System.currentTimeMillis is 10 ms.
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            // ignore
+        }
+    }
+
+    private void testCursor() {
+        try (MDBStore s = MDBStore.open()) {
+            MDBMap<Integer, Integer> map = s.openMap("test");
+            for (int i = 0; i < 100; i += 2) {
+                map.put(i, 10 * i);
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(50)) {
+                for (int i = 50; i < 100; i += 2) {
+                    assertEquals(i, c.next().intValue());
+                    assertEquals((Integer) (10 * i), c.getValue());
+                }
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(50, 51)) {
+                for (int i = 50; i < 51; i += 2) {
+                    assertEquals(i, c.next().intValue());
+                    assertEquals((Integer) (10 * i), c.getValue());
+                }
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(0)) {
+                assertEquals(0, c.next().intValue());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(99)) {
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(99, 100)) {
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(50, 0)) {
+                assertFalse(c.hasNext());
+            }
+
+            assertEquals(12, map.keyList().indexOf(24));
+            assertEquals(24, map.keyList().get(12).intValue());
+            assertEquals(-12, map.keyList().indexOf(25));
+            assertEquals(0, map.keyList().indexOf(0));
+            assertEquals(-1, map.keyList().indexOf(-2));
+            assertEquals(-49, map.keyList().indexOf(100));
+            assertEquals(map.size(), map.keyList().size());
+        }
+    }
+
+    private void testCursorReverse() {
+        try (MDBStore s = MDBStore.open()) {
+            MDBMap<Integer, Integer> map = s.openMap("test");
+            for (int i = 0; i < 100; i += 2) {
+                map.put(i, 10 * i);
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(
+                    50, null, true)) {
+                for (int i = 50; i >= 0; i -= 2) {
+                    assertTrue(c.hasNext());
+                    assertEquals(i, c.next().intValue());
+                }
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(
+                    100, 0, true)) {
+                for (int i = 100; i > 0; i -= 2) {
+                    assertTrue(c.hasNext());
+                    assertEquals(i - 2, c.next().intValue());
+                }
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(
+                    0, 100, true)) {
+                assertFalse(c.hasNext());
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(
+                    0, 0, true)) {
+                for (int i = 0; i >= 0; i -= 2) {
+                    assertTrue(c.hasNext());
+                    assertEquals(i, c.next().intValue());
+                }
+                assertFalse(c.hasNext());
+            }
+        }
+    }
+
+    private void testMinMaxNextKey() {
+        try (MDBStore s = MDBStore.open()) {
+            MDBMap<Integer, Integer> map = s.openMap("test");
+            map.put(10, 100);
+            map.put(20, 200);
+
+            assertEquals(10, map.firstKey().intValue());
+            assertEquals(20, map.lastKey().intValue());
+
+            assertEquals(20, map.ceilingKey(15).intValue());
+            assertEquals(20, map.ceilingKey(20).intValue());
+            assertEquals(10, map.floorKey(15).intValue());
+            assertEquals(10, map.floorKey(10).intValue());
+            assertEquals(20, map.higherKey(10).intValue());
+            assertEquals(10, map.lowerKey(20).intValue());
+
+            assertEquals(10, map.ceilingKey(null).intValue());
+            assertEquals(10, map.higherKey(null).intValue());
+            assertNull(map.lowerKey(null));
+            assertNull(map.floorKey(null));
+        }
+
+        for (int i = 3; i < 20; i++) {
+            try (MDBStore s = MDBStore.open()) {
+                MDBMap<Integer, Integer> map = s.openMap("test");
+                for (int j = 3; j < i; j++) {
+                    map.put(j * 2, j * 20);
+                }
+                if (i == 3) {
+                    assertNull(map.firstKey());
+                    assertNull(map.lastKey());
+                } else {
+                    assertEquals(6, map.firstKey().intValue());
+                    int max = (i - 1) * 2;
+                    assertEquals(max, map.lastKey().intValue());
+
+                    for (int j = 0; j < i * 2 + 2; j++) {
+                        if (j > max) {
+                            assertNull(map.ceilingKey(j));
+                        } else {
+                            int ceiling = Math.max((j + 1) / 2 * 2, 6);
+                            assertEquals(ceiling, map.ceilingKey(j).intValue());
+                        }
+
+                        int floor = Math.min(max, Math.max(j / 2 * 2, 4));
+                        if (floor < 6) {
+                            assertNull(map.floorKey(j));
+                        } else {
+                            map.floorKey(j);
+                        }
+
+                        int lower = Math.min(max, Math.max((j - 1) / 2 * 2, 4));
+                        if (lower < 6) {
+                            assertNull(map.lowerKey(j));
+                        } else {
+                            assertEquals(lower, map.lowerKey(j).intValue());
+                        }
+
+                        int higher = Math.max((j + 2) / 2 * 2, 6);
+                        if (higher > max) {
+                            assertNull(map.higherKey(j));
+                        } else {
+                            assertEquals(higher, map.higherKey(j).intValue());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void testObjects() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            Map<Object, Object> map = s.openMap("test");
+            map.put(1, "Hello");
+            map.put("2", 200);
+            map.put(new Object[1], new Object[]{1, "2"});
+            s.commit();
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            Map<Object, Object> map = s.openMap("test");
+            assertEquals("Hello", map.get(1).toString());
+            assertEquals(200, ((Integer) map.get("2")).intValue());
+            Object[] x = (Object[]) map.get(new Object[1]);
+            assertEquals(2, x.length);
+            assertEquals(1, ((Integer) x[0]).intValue());
+            assertEquals("2", (String) x[1]);
+        }
+    }
+
+    private void testExample() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+
+        // open the store (in-memory if fileName is null)
+        try (MDBStore s = MDBStore.open(fileName)) {
+            // create/get the map named "data"
+            MDBMap<Integer, String> map = s.openMap("data");
+
+            // add and read some data
+            map.put(1, "Hello World");
+            // System.out.println(map.get(1));
+            s.commit();
+        }
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> map = s.openMap("data");
+            assertEquals("Hello World", map.get(1));
+        }
+    }
+
+    private void testExampleMvcc() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+
+        // open the store (in-memory if fileName is null)
+        try (MDBStore s = MDBStore.open(fileName)) {
+            // create/get the map named "data"
+            MDBMap<Integer, String> map = s.openMap("data");
+
+            // add some data
+            map.put(1, "Hello");
+            map.put(2, "World");
+
+            // from now on, the old version is read-only
+            s.commit();
+
+            CountDownLatch startSignal = new CountDownLatch(1);
+            CompletableFuture<Void> f = Utils.concRunAsync(() -> s.executeRead(() -> {
+                try {
+                    // waiting the new change.
+                    startSignal.await();
+                    // access the old data (before the new change commit)
+                    // print the old version (can be done
+                    // concurrently with further modifications)
+                    // this will print "Hello" and "World":
+                    // System.out.println(oldMap.get(1));
+                    assertEquals("Hello", map.get(1));
+                    // System.out.println(oldMap.get(2));
+                    assertEquals("World", map.get(2));
+                } catch (InterruptedException ignore) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+
+            // more changes, in the new version
+            // changes can be rolled back if required
+            // changes always go into "head" (the newest version)
+            map.put(1, "Hi");
+            map.remove(2);
+            startSignal.countDown();
+
+            // print the newest version ("Hi")
+            // System.out.println(map.get(1));
+            f.join();
+            assertEquals("Hi", map.get(1));
+        }
+    }
+
+    private void testOpenStoreCloseLoop() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        for (int k = 0; k < 10; k++) {
+            // long t = System.nanoTime();
+            for (int j = 0; j < 5; j++) {
+                try (MDBStore s = MDBStore.open(fileName)) {
+                    Map<String, Integer> m = s.openMap("data");
+                    for (int i = 0; i < 3; i++) {
+                        Integer x = m.get("value");
+                        m.put("value", x == null ? 0 : x + 1);
+                        s.commit();
+                    }
+                }
+            }
+            // System.out.println("open/close: " +
+            //        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t));
+            // System.out.println("size: " + FileUtils.size(fileName));
+        }
+    }
+
+    private void testFastDelete() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            for (int i = 0; i < 1000; i++) {
+                m.put(i, "Hello World");
+                assertEquals(i + 1, m.size());
+            }
+            assertEquals(1000, m.size());
+            s.commit();
+            assertEquals(1000, m.size());
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            assertEquals(1000, m.size());
+            m.clear();
+            assertEquals(0, m.size());
+            s.commit();
+        }
+        try (MDBStore s = MDBStore.openRead(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            assertEquals(0, m.size());
+            s.commit();
+        }
+    }
+
+    private void testRollback() {
+        try (MDBStore s = MDBStore.open()) {
+            MDBMap<Integer, Integer> m = s.openMap("m");
+            m.put(1, -1);
+            s.commit();
+            for (int i = 0; i < 10; i++) {
+                m.put(1, i);
+                s.rollback();
+                assertEquals(i - 1, m.get(1).intValue());
+                m.put(1, i);
+                s.commit();
+            }
+        }
+    }
+
+    private void testInMemory() {
+        for (int j = 0; j < 1; j++) {
+            try (MDBStore s = MDBStore.open()) {
+                int len = 100;
+                // TreeMap<Integer, String> m = new TreeMap<Integer, String>();
+                // HashMap<Integer, String> m = New.hashMap();
+                MDBMap<Integer, String> m = s.openMap("data");
+                for (int i = 0; i < len; i++) {
+                    assertNull(m.put(i, "Hello World"));
+                }
+                for (int i = 0; i < len; i++) {
+                    assertEquals("Hello World", m.get(i));
+                }
+                for (int i = 0; i < len; i++) {
+                    assertEquals("Hello World", m.remove(i));
+                }
+                assertEquals(null, m.get(0));
+                assertEquals(0, m.size());
+            }
+        }
+    }
+
+    private void testLargeImport() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        int len = 1000;
+        for (int j = 0; j < 5; j++) {
+            FileUtils.delete(fileName);
+            try (MDBStore s = MDBStore.open(fileName)) {
+                MDBMap<Integer, Object[]> m = s.openMap("data",
+                        new MDBMap.Builder<Integer, Object[]>()
+                                .valueType(new RowDataType(new DataType[]{
+                                        new ObjectDataType(),
+                                        StringDataType.INSTANCE,
+                                        StringDataType.INSTANCE})));
+
+                // Profiler prof = new Profiler();
+                // prof.startCollecting();
+                // long t = System.nanoTime();
+                for (int i = 0; i < len; ) {
+                    Object[] o = new Object[3];
+                    o[0] = i;
+                    o[1] = "Hello World";
+                    o[2] = "World";
+                    m.put(i, o);
+                    i++;
+                    if (i % 10000 == 0) {
+                        s.commit();
+                    }
+                }
+            }
+            // System.out.println(prof.getTop(5));
+            // System.out.println("store time " +
+            //         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t));
+            // System.out.println("store size " +
+            //         FileUtils.size(fileName));
+        }
+    }
+
+    private void testBtreeStore() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        MDBStore store = MDBStore.open(fileName);
+        store.close();
+
+        int count = 2000;
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            for (int i = 0; i < count; i++) {
+                assertNull(m.put(i, "hello " + i));
+                assertEquals("hello " + i, m.get(i));
+            }
+            s.commit();
+            assertEquals("hello 0", m.remove(0));
+            assertNull(m.get(0));
+            for (int i = 1; i < count; i++) {
+                assertEquals("hello " + i, m.get(i));
+            }
+            s.commit();
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            assertNull(m.get(0));
+            for (int i = 1; i < count; i++) {
+                assertEquals("hello " + i, m.get(i));
+            }
+            for (int i = 1; i < count; i++) {
+                m.remove(i);
+            }
+            s.commit();
+            assertNull(m.get(0));
+            for (int i = 0; i < count; i++) {
+                assertNull(m.get(i));
+            }
+        }
+    }
+
+    private void testRandom() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, Integer> m = s.openMap("data");
+            TreeMap<Integer, Integer> map = new TreeMap<>();
+            Random r = new Random(1);
+            int operationCount = 1000;
+            int maxValue = 30;
+            Integer expected, got;
+            for (int i = 0; i < operationCount; i++) {
+                int k = r.nextInt(maxValue);
+                int v = r.nextInt();
+                boolean compareAll;
+                switch (r.nextInt(3)) {
+                    case 0:
+                        log(i + ": put " + k + " = " + v);
+                        expected = map.put(k, v);
+                        got = m.put(k, v);
+                        if (expected == null) {
+                            assertNull(got);
+                        } else {
+                            assertEquals(expected, got);
+                        }
+                        compareAll = true;
+                        break;
+                    case 1:
+                        log(i + ": remove " + k);
+                        expected = map.remove(k);
+                        got = m.remove(k);
+                        if (expected == null) {
+                            assertNull(got);
+                        } else {
+                            assertEquals(expected, got);
+                        }
+                        compareAll = true;
+                        break;
+                    default:
+                        Integer a = map.get(k);
+                        Integer b = m.get(k);
+                        if (a == null || b == null) {
+                            assertTrue(a == b);
+                        } else {
+                            assertEquals(a.intValue(), b.intValue());
+                        }
+                        compareAll = false;
+                        break;
+                }
+                if (compareAll) {
+                    Iterator<Integer> it = m.keyIterator(null);
+                    for (Integer integer : map.keySet()) {
+                        assertTrue(it.hasNext());
+                        expected = integer;
+                        got = it.next();
+                        assertEquals(expected, got);
+                    }
+                    assertFalse(it.hasNext());
+                }
+            }
+        }
+    }
+
+    private void testKeyValueClasses() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> is = s.openMap("intString");
+            is.put(1, "Hello");
+            MDBMap<Integer, Integer> ii = s.openMap("intInt");
+            ii.put(1, 10);
+            MDBMap<String, Integer> si = s.openMap("stringInt");
+            si.put("Test", 10);
+            MDBMap<String, String> ss = s.openMap("stringString");
+            ss.put("Hello", "World");
+            s.commit();
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> is = s.openMap("intString");
+            assertEquals("Hello", is.get(1));
+            MDBMap<Integer, Integer> ii = s.openMap("intInt");
+            assertEquals(10, ii.get(1).intValue());
+            MDBMap<String, Integer> si = s.openMap("stringInt");
+            assertEquals(10, si.get("Test").intValue());
+            MDBMap<String, String> ss = s.openMap("stringString");
+            assertEquals("World", ss.get("Hello"));
+        }
+    }
+
+    private void testIterate() {
+        int size = config.big ? 1000 : 10;
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            Iterator<Integer> it = m.keyIterator(null);
+            assertFalse(it.hasNext());
+            for (int i = 0; i < size; i++) {
+                m.put(i, "hello " + i);
+            }
+            s.commit();
+            it = m.keyIterator(null);
+            it.next();
+            it.remove();
+
+            it = m.keyIterator(null);
+            for (int i = 0; i < size - 1; i++) {
+                assertTrue(it.hasNext());
+                assertEquals(i + 1, it.next().intValue());
+            }
+            assertFalse(it.hasNext());
+            assertThrows(NoSuchElementException.class, it).next();
+            for (int j = 1; j < size; j++) {
+                it = m.keyIterator(j);
+                for (int i = j; i < size; i++) {
+                    assertTrue(it.hasNext());
+                    assertEquals(i, it.next().intValue());
+                }
+                assertFalse(it.hasNext());
+            }
+        }
+    }
+
+    private void testIterateReverse() {
+        int size = config.big ? 1000 : 10;
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            for (int i = 0; i < size; i++) {
+                m.put(i, "hello " + i);
+            }
+            s.commit();
+            Iterator<Integer> it = m.keyIteratorReverse(size - 1);
+            it.next();
+            it.remove();
+
+            it = m.keyIteratorReverse(size - 2);
+            for (int i = size - 2; i >= 0; i--) {
+                assertTrue(it.hasNext());
+                assertEquals(i, it.next().intValue());
+            }
+            assertFalse(it.hasNext());
+            assertThrows(NoSuchElementException.class, it).next();
+            for (int j = 0; j < size - 1; j++) {
+                it = m.keyIteratorReverse(j);
+                for (int i = j; i >= 0; i--) {
+                    assertTrue(it.hasNext());
+                    assertEquals(i, it.next().intValue());
+                }
+                assertFalse(it.hasNext());
+            }
+        }
+    }
+
+    private void testCloseTwice() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        MDBStore s = MDBStore.open(fileName);
+        MDBMap<Integer, String> m = s.openMap("data");
+        for (int i = 0; i < 3; i++) {
+            m.put(i, "hello " + i);
+        }
+        // closing twice should be fine
+        s.close();
+        s.close();
+    }
+
+    private void testSimple() {
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            for (int i = 0; i < 3; i++) {
+                m.put(i, "hello " + i);
+            }
+            s.commit();
+            assertEquals("hello 0", m.remove(0));
+
+            assertNull(m.get(0));
+            for (int i = 1; i < 3; i++) {
+                assertEquals("hello " + i, m.get(i));
+            }
+        }
+
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> m = s.openMap("data");
+            assertNull(m.get(0));
+            for (int i = 1; i < 3; i++) {
+                assertEquals("hello " + i, m.get(i));
+            }
+        }
+    }
+
+    private void testLargerThan2G() {
+        if (!config.big) {
+            return;
+        }
+        String fileName = getBaseDir() + "/" + getTestName();
+        FileUtils.delete(fileName);
+
+        MDBStore store = MDBStore.open(fileName);
+        try {
+            MDBMap<Integer, String> map = store.openMap("test");
+            long last = System.nanoTime();
+            String data = new String(new char[2500]).replace((char) 0, 'x');
+            for (int i = 0;; i++) {
+                map.put(i, data);
+                if (i % 10000 == 0) {
+                    store.commit();
+                    long time = System.nanoTime();
+                    if (time - last > TimeUnit.SECONDS.toNanos(2)) {
+                        long mb = store.size() / 1024 / 1024;
+                        trace(mb + "/4500");
+                        if (mb > 4500) {
+                            break;
+                        }
+                        last = time;
+                    }
+                }
+            }
+            store.commit();
+        } finally {
+            store.closeImmediately();
+        }
+        FileUtils.delete(fileName);
+    }
+
+    /**
+     * Log the message.
+     *
+     * @param msg the message
+     */
+    @SuppressWarnings("unused")
+    protected static void log(String msg) {
+        // System.out.println(msg);
+    }
+
+}

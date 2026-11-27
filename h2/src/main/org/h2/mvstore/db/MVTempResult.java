@@ -177,7 +177,8 @@ public abstract class MVTempResult implements ResultExternal {
         try {
             String fileName = FileUtils.createTempFile("h2tmp", Constants.SUFFIX_TEMP_FILE, true);
 
-            FileStore<?> fileStore = database.getStore().getMvStore().getFileStore().open(fileName, false);
+            Store dbStore = (Store)database.getStore();
+            FileStore<?> fileStore = dbStore.getMvStore().getFileStore().open(fileName, false);
             MVStore.Builder builder = new MVStore.Builder().adoptFileStore(fileStore).cacheSize(0)
                     .autoCommitDisabled();
             store = builder.open();

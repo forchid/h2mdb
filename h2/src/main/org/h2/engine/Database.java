@@ -42,7 +42,6 @@ import org.h2.mode.DefaultNullOrdering;
 import org.h2.mode.PgCatalogSchema;
 import org.h2.mvstore.MVStoreException;
 import org.h2.mvstore.db.LobStorageMap;
-import org.h2.mvstore.db.Store;
 import org.h2.result.Row;
 import org.h2.result.RowFactory;
 import org.h2.result.SearchRow;
@@ -52,6 +51,7 @@ import org.h2.schema.SchemaObject;
 import org.h2.schema.Sequence;
 import org.h2.schema.TriggerObject;
 import org.h2.security.auth.Authenticator;
+import org.h2.storage.Storage;
 import org.h2.store.DataHandler;
 import org.h2.store.FileLock;
 import org.h2.store.FileLockMethod;
@@ -204,7 +204,7 @@ public final class Database implements DataHandler, CastDataProvider {
     private final int pageSize;
     private int defaultTableType = Table.TYPE_CACHED;
     private final DbSettings dbSettings;
-    private final Store store;
+    private final Storage store;
     private boolean allowBuiltinAliasOverride;
     private final AtomicReference<DbException> backgroundException = new AtomicReference<>();
     private JavaObjectSerializer javaObjectSerializer;
@@ -324,16 +324,18 @@ public final class Database implements DataHandler, CastDataProvider {
                 deleteOldTempFiles();
             }
             starting = true;
-            if (dbSettings.mvStore) {
-                store = new Store(this, ci.getFileEncryptionKey());
+            if (dbSettings.mdbStore) {
+                store = new org.h2.mdbstore.db.Store(this);
+            } else if (dbSettings.mvStore) {
+                store = new org.h2.mvstore.db.Store(this, ci.getFileEncryptionKey());
             } else {
                 throw new UnsupportedOperationException();
             }
             starting = false;
             systemUser = new User(this, 0, SYSTEM_USER_NAME, true);
             systemUser.setAdmin(true);
-            mainSchema = new Schema(this, Constants.MAIN_SCHEMA_ID, sysIdentifier(Constants.SCHEMA_MAIN), systemUser,
-                    true);
+            mainSchema = new Schema(this, Constants.MAIN_SCHEMA_ID,
+                    sysIdentifier(Constants.SCHEMA_MAIN), systemUser, true);
             infoSchema = new InformationSchema(this, systemUser);
             schemas.put(mainSchema.getName(), mainSchema);
             schemas.put(infoSchema.getName(), infoSchema);
@@ -348,7 +350,7 @@ public final class Database implements DataHandler, CastDataProvider {
             systemSession = createSession(systemUser);
             lobSession = createSession(systemUser);
             Set<String> settingKeys = dbSettings.getSettings().keySet();
-            store.getTransactionStore().init(lobSession);
+            store.init(lobSession);
             settingKeys.removeIf(name -> name.startsWith("PAGE_STORE_"));
             CreateTableData data = createSysTableData();
             starting = true;
@@ -360,7 +362,7 @@ public final class Database implements DataHandler, CastDataProvider {
             objectIds.set(0);
             executeMeta();
             systemSession.commit(true);
-            store.getTransactionStore().endLeftoverTransactions();
+            store.endLeftoverTransactions();
             store.removeTemporaryMaps(objectIds);
             recompileInvalidViews();
             starting = false;
@@ -431,7 +433,7 @@ public final class Database implements DataHandler, CastDataProvider {
         powerOffCount = count;
     }
 
-    public Store getStore() {
+    public Storage getStore() {
         return store;
     }
 
@@ -535,7 +537,7 @@ public final class Database implements DataHandler, CastDataProvider {
         for (Map.Entry<String, String> entry : getSettings().getSortedSettings()) {
             consumer.accept(entry.getKey(), entry.getValue());
         }
-        getStore().getMvStore().populateInfo(consumer);
+        getStore().populateInfo(consumer);
     }
 
     /**
@@ -1301,7 +1303,7 @@ public final class Database implements DataHandler, CastDataProvider {
             if (lobStorage != null) {
                 lobStorage.close();
             }
-            if (store != null && !store.getMvStore().isClosed()) {
+            if (store != null && !store.isClosed()) {
                 if (compactMode == CommandInterface.SHUTDOWN_IMMEDIATELY) {
                     store.closeImmediately();
                 } else {
@@ -1786,19 +1788,19 @@ public final class Database implements DataHandler, CastDataProvider {
     }
 
     public int getWriteDelay() {
-        return store.getMvStore().getAutoCommitDelay();
+        return store.getAutoCommitDelay();
     }
 
     public void setWriteDelay(int value) {
-        store.getMvStore().setAutoCommitDelay(value < 0 ? 0 : value);
+        store.setAutoCommitDelay(Math.max(value, 0));
     }
 
     public int getRetentionTime() {
-        return store.getMvStore().getRetentionTime();
+        return store.getRetentionTime();
     }
 
     public void setRetentionTime(int value) {
-        store.getMvStore().setRetentionTime(value);
+        store.setRetentionTime(value);
     }
 
     public void setAllowBuiltinAliasOverride(boolean b) {
@@ -1852,7 +1854,7 @@ public final class Database implements DataHandler, CastDataProvider {
     }
 
     public Throwable getBackgroundException() {
-        MVStoreException exception = store.getMvStore().getPanicException();
+        Throwable exception = store.getPanicException();
         if(exception != null) {
             return exception;
         }

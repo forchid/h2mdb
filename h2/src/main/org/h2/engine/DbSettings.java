@@ -268,6 +268,14 @@ public class DbSettings extends SettingsBase {
     public final boolean mvStore = get("MV_STORE", true);
 
     /**
+     * Database setting <code>MDB_STORE</code>
+     * (default: false).
+     * Use the LMDB storage engine.
+     * @since 2.5.252
+     */
+    public final boolean mdbStore = get("MDB_STORE", false);
+
+    /**
      * Database setting <code>COMPRESS</code>
      * (default: false).
      * Compress data when storing.

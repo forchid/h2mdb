@@ -39,15 +39,15 @@ import org.h2.jdbc.meta.DatabaseMetaLocal;
 import org.h2.message.DbException;
 import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
-import org.h2.mvstore.MVMap;
 import org.h2.mvstore.db.MVIndex;
 import org.h2.mvstore.db.MVTable;
-import org.h2.mvstore.db.Store;
-import org.h2.mvstore.tx.Transaction;
-import org.h2.mvstore.tx.TransactionStore;
+import org.h2.storage.Storage;
+import org.h2.storage.Transaction;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
+import org.h2.storage.StorageMap;
+import org.h2.storage.RollbackListener;
 import org.h2.store.DataHandler;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.LobStorageFrontend;
@@ -74,7 +74,7 @@ import org.h2.value.lob.LobDataInMemory;
  * mode, this object resides on the server side and communicates with a
  * SessionRemote object on the client side.
  */
-public final class SessionLocal extends Session implements TransactionStore.RollbackListener, Comparator<Value> {
+public final class SessionLocal extends Session implements RollbackListener, Comparator<Value> {
 
     public enum State { INIT, RUNNING, BLOCKED, SLEEP, THROTTLED, SUSPENDED, CLOSED }
 
@@ -1631,13 +1631,13 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
      */
     public Transaction getTransaction() {
         if (transaction == null) {
-            Store store = getDatabase().getStore();
-            if (store.getMvStore().isClosed()) {
+            Storage store = getDatabase().getStore();
+            if (store.isClosed()) {
                 Throwable backgroundException = getDatabase().getBackgroundException();
                 getDatabase().shutdownImmediately();
                 throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, backgroundException);
             }
-            transaction = store.getTransactionStore().begin(this, this.lockTimeout, id, isolationLevel);
+            transaction = store.begin(this, this.lockTimeout, id, isolationLevel);
             startStatement = -1;
         }
         return transaction;
@@ -1658,7 +1658,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     public void startStatementWithinTransaction(Command command) {
         Transaction transaction = getTransaction();
         if (transaction != null) {
-            HashSet<MVMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
+            HashSet<StorageMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
             if (command != null) {
                 Set<DbObject> dependencies = command.getDependencies();
                 switch (transaction.getIsolationLevel()) {
@@ -1703,7 +1703,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void addTableToDependencies(MVTable table, HashSet<MVMap<Object,VersionedValue<Object>>> maps) {
+    private static void addTableToDependencies(MVTable table, HashSet<StorageMap<Object,VersionedValue<Object>>> maps) {
         for (Index index : table.getIndexes()) {
             if (index instanceof MVIndex) {
                 maps.add(((MVIndex) index).getMVMap());
@@ -1711,7 +1711,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
         }
     }
 
-    private static void addTableToDependencies(MVTable table, HashSet<MVMap<Object,VersionedValue<Object>>> maps,
+    private static void addTableToDependencies(MVTable table, HashSet<StorageMap<Object,VersionedValue<Object>>> maps,
             HashSet<MVTable> processed) {
         if (processed.add(table)) {
             addTableToDependencies(table, maps);
@@ -1803,12 +1803,12 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     }
 
     @Override
-    public void onRollback(MVMap<Object, VersionedValue<Object>> map, Object key,
-                            VersionedValue<Object> existingValue,
-                            VersionedValue<Object> restoredValue) {
+    public void onRollback(StorageMap<Object, VersionedValue<Object>> map, Object key,
+                           VersionedValue<Object> existingValue,
+                           VersionedValue<Object> restoredValue) {
         // Here we are relying on the fact that map which backs table's primary index
         // has the same name as the table itself
-        Store store = getDatabase().getStore();
+        Storage store = getDatabase().getStore();
         MVTable table = store.getTable(map.getName());
         if (table != null) {
             Row oldRow = existingValue == null ? null : (Row) existingValue.getCurrentValue();

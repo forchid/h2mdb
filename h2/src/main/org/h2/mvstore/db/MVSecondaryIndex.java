@@ -146,7 +146,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
                 }
             }
         } finally {
-            MVStore mvStore = database.getStore().getMvStore();
+            MVStore mvStore = ((Store)database.getStore()).getMvStore();
             for (String tempMapName : bufferNames) {
                 mvStore.removeMap(tempMapName);
             }
@@ -159,7 +159,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
                                                 .singleWriter()
                                                 .keyType(keyType)
                                                 .valueType(NullValueDataType.INSTANCE);
-        MVMap<SearchRow, Value> map = database.getStore().getMvStore()
+        MVMap<SearchRow, Value> map = ((Store)database.getStore()).getMvStore()
                 .openMap(mapName, builder);
         if (!keyType.equals(map.getKeyType())) {
             throw DbException.getInternalError(
@@ -294,7 +294,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
     public void remove(SessionLocal session) {
         TransactionMap<SearchRow,Value> map = getMap(session);
         if (!map.isClosed()) {
-            Transaction t = session.getTransaction();
+            Transaction t = (Transaction) session.getTransaction();
             t.removeMap(map);
         }
     }
@@ -365,7 +365,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
         if (session == null) {
             return dataMap;
         }
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction) session.getTransaction();
         return dataMap.getInstance(t);
     }
 

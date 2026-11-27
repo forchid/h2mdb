@@ -364,7 +364,7 @@ public final class MVPrimaryIndex extends MVIndex<Long, SearchRow> {
     public void remove(SessionLocal session) {
         TransactionMap<Long,SearchRow> map = getMap(session);
         if (!map.isClosed()) {
-            Transaction t = session.getTransaction();
+            Transaction t = (Transaction)session.getTransaction();
             t.removeMap(map);
         }
     }
@@ -448,7 +448,7 @@ public final class MVPrimaryIndex extends MVIndex<Long, SearchRow> {
         if (session == null) {
             return dataMap;
         }
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         return dataMap.getInstance(t);
     }
 

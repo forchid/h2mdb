@@ -1087,7 +1087,7 @@ public class TestMVTableEngine extends TestDb {
         conn = getConnection(dbName);
         Database db = (Database) ((JdbcConnection) conn).getSession()
                 .getDataHandler();
-        assertTrue(db.getStore().getMvStore().getFileStore().isReadOnly());
+        assertTrue(db.getStore().isReadOnly());
         conn.close();
     }
 

@@ -15,9 +15,9 @@ import org.h2.command.Prepared;
 import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
+import org.h2.storage.Storage;
 import org.h2.expression.Expression;
 import org.h2.message.DbException;
-import org.h2.mvstore.db.Store;
 import org.h2.result.ResultInterface;
 import org.h2.store.FileLister;
 import org.h2.store.fs.FileUtils;
@@ -52,7 +52,7 @@ public class BackupCommand extends Prepared {
             throw DbException.get(ErrorCode.DATABASE_IS_NOT_PERSISTENT);
         }
         try {
-            Store store = db.getStore();
+            Storage store = db.getStore();
             store.flush();
             String name = db.getName();
             name = FileUtils.getName(name);
@@ -68,7 +68,7 @@ public class BackupCommand extends Prepared {
                     ArrayList<String> fileList = FileLister.getDatabaseFiles(dir, name, true);
                     for (String n : fileList) {
                         if (n.endsWith(Constants.SUFFIX_MV_FILE)) {
-                            store.getMvStore().getFileStore().backup(out);
+                            store.backup(out);
                         }
                     }
                 }

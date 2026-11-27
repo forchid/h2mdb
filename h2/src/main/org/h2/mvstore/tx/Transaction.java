@@ -17,43 +17,14 @@ import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.RootReference;
 import org.h2.mvstore.type.DataType;
+import org.h2.storage.StorageMap;
+import org.h2.storage.RollbackListener;
 import org.h2.value.VersionedValue;
 
 /**
- * A transaction.
+ * A MV TransactionStore transaction.
  */
-public final class Transaction {
-
-    /**
-     * The status of a closed transaction (committed or rolled back).
-     */
-    public static final int STATUS_CLOSED = 0;
-
-    /**
-     * The status of an open transaction.
-     */
-    public static final int STATUS_OPEN = 1;
-
-    /**
-     * The status of a prepared transaction.
-     */
-    public static final int STATUS_PREPARED = 2;
-
-    /**
-     * The status of a transaction that has been logically committed or rather
-     * marked as committed, because it might be still listed among prepared,
-     * if it was prepared for commit. Undo log entries might still exist for it
-     * and not all the transaction changes within maps are re-written as committed yet.
-     * Nevertheless, those changes should be already viewed by other
-     * transactions as committed.
-     * This transaction's id can not be re-used until all of the above is completed
-     * and transaction is closed.
-     * A transactions can be observed in this state when the store was
-     * closed while the transaction was not closed yet.
-     * When opening a store, such transactions will automatically
-     * be processed and closed as committed.
-     */
-    public static final int STATUS_COMMITTED = 3;
+public final class Transaction extends org.h2.storage.Transaction {
 
     /**
      * The status of a transaction that currently in a process of rolling back
@@ -90,18 +61,13 @@ public final class Transaction {
     /**
      * Listener for this transaction's rollback changes.
      */
-    final TransactionStore.RollbackListener listener;
+    final RollbackListener listener;
 
     /**
      * The transaction id.
      * More appropriate name for this field would be "slotId"
      */
     final int transactionId;
-
-    /**
-     * This is really a transaction identity, because it's not re-used.
-     */
-    final long sequenceNum;
 
     /*
      * Transaction state is an atomic composite field:
@@ -120,11 +86,6 @@ public final class Transaction {
     private MVStore.TxCounter txCounter;
 
     /**
-     * Transaction name.
-     */
-    private String name;
-
-    /**
      * Indicates whether this transaction was stored in preparedTransactions map
      */
     boolean wasStored;
@@ -133,12 +94,6 @@ public final class Transaction {
      * How long to wait for blocking transaction to commit or rollback.
      */
     int timeoutMillis;
-
-    /**
-     * Identification of the owner of this transaction,
-     * usually the owner is a database session.
-     */
-    private final int ownerId;
 
     /**
      * Blocking transaction, if any
@@ -170,23 +125,15 @@ public final class Transaction {
      */
     private final Map<Integer, TransactionMap<?,?>> transactionMaps = new HashMap<>();
 
-    /**
-     * The current isolation level.
-     */
-    final IsolationLevel isolationLevel;
-
 
     Transaction(TransactionStore store, int transactionId, long sequenceNum, int status,
                 String name, long logId, int timeoutMillis, int ownerId,
-                IsolationLevel isolationLevel, TransactionStore.RollbackListener listener) {
+                IsolationLevel isolationLevel, RollbackListener listener) {
+        super(sequenceNum, name, ownerId, isolationLevel);
         this.store = store;
         this.transactionId = transactionId;
-        this.sequenceNum = sequenceNum;
         this.statusAndLogId = new AtomicLong(composeState(status, logId, false));
-        this.name = name;
         setTimeoutMillis(timeoutMillis);
-        this.ownerId = ownerId;
-        this.isolationLevel = isolationLevel;
         this.listener = listener;
     }
 
@@ -194,10 +141,7 @@ public final class Transaction {
         return transactionId;
     }
 
-    public long getSequenceNum() {
-        return sequenceNum;
-    }
-
+    @Override
     public int getStatus() {
         return getStatus(statusAndLogId.get());
     }
@@ -262,23 +206,16 @@ public final class Transaction {
      *
      * @return true if there are changes to commit, false otherwise
      */
+    @Override
     public boolean hasChanges() {
         return hasChanges(statusAndLogId.get());
     }
 
+    @Override
     public void setName(String name) {
         checkNotClosed();
-        this.name = name;
+        super.setName(name);
         store.storeTransaction(this);
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public int getBlockerId() {
-        Transaction blocker = this.blockingTransaction;
-        return blocker == null ? 0 : blocker.ownerId;
     }
 
     /**
@@ -286,6 +223,7 @@ public final class Transaction {
      *
      * @return the savepoint id
      */
+    @Override
     public long setSavepoint() {
         return getLogId();
     }
@@ -295,29 +233,9 @@ public final class Transaction {
      *
      * @return whether statement dependencies are currently set
      */
+    @Override
     public boolean hasStatementDependencies() {
         return !transactionMaps.isEmpty();
-    }
-
-    /**
-     * Returns the isolation level of this transaction.
-     *
-     * @return the isolation level of this transaction
-     */
-    public IsolationLevel getIsolationLevel() {
-        return isolationLevel;
-    }
-
-    boolean isReadCommitted() {
-        return isolationLevel == IsolationLevel.READ_COMMITTED;
-    }
-
-    /**
-     * Whether this transaction has isolation level READ_COMMITTED or below.
-     * @return true if isolation level is READ_COMMITTED or READ_UNCOMMITTED
-     */
-    public boolean allowNonRepeatableRead() {
-        return isolationLevel.allowNonRepeatableRead();
     }
 
     /**
@@ -327,7 +245,8 @@ public final class Transaction {
      *            set of maps used by transaction or statement is about to be executed
      */
     @SuppressWarnings({"unchecked","rawtypes"})
-    public void markStatementStart(HashSet<MVMap<Object,VersionedValue<Object>>> maps) {
+    @Override
+    public void markStatementStart(HashSet<StorageMap<Object, VersionedValue<Object>>> maps) {
         markStatementEnd();
         if (txCounter == null && store.store.isVersioningRequired()) {
             txCounter = store.store.registerVersionUsage();
@@ -340,9 +259,10 @@ public final class Transaction {
             VersionedBitSet committingTransactions;
             do {
                 committingTransactions = store.committingTransactions.get();
-                for (MVMap<Object,VersionedValue<Object>> map : maps) {
-                    TransactionMap<?,?> txMap = openMapX(map);
-                    txMap.setStatementSnapshot(new Snapshot(map.flushAndGetRoot(), committingTransactions.bits));
+                for (StorageMap<Object,VersionedValue<Object>> map : maps) {
+                    MVMap<Object, VersionedValue<Object>> m = (MVMap<Object, VersionedValue<Object>>) map;
+                    TransactionMap<?,?> txMap = openMapX(m);
+                    txMap.setStatementSnapshot(new Snapshot(m.flushAndGetRoot(), committingTransactions.bits));
                 }
                 if (isReadCommitted()) {
                     undoLogRootReferences = store.collectUndoLogRootReferences();
@@ -353,8 +273,8 @@ public final class Transaction {
             // and committingTransactions mask tells us which of seemingly uncommitted changes
             // should be considered as committed.
             // Subsequent processing uses this snapshot info only.
-            for (MVMap<Object,VersionedValue<Object>> map : maps) {
-                TransactionMap<?,?> txMap = openMapX(map);
+            for (StorageMap<Object,VersionedValue<Object>> map : maps) {
+                TransactionMap<?,?> txMap = openMapX((MVMap<Object, VersionedValue<Object>>)map);
                 txMap.promoteSnapshot();
             }
         }
@@ -363,6 +283,7 @@ public final class Transaction {
     /**
      * Mark an exit from SQL statement execution within this transaction.
      */
+    @Override
     public void markStatementEnd() {
         if (allowNonRepeatableRead()) {
             releaseSnapshot();
@@ -408,8 +329,7 @@ public final class Transaction {
         }
         int currentStatus = getStatus(currentState);
         checkOpen(currentStatus);
-        long undoKey = store.addUndoLogRecord(transactionId, logId, new Record<>(mapId, key, oldValue));
-        return undoKey;
+        return store.addUndoLogRecord(transactionId, logId, new Record<>(mapId, key, oldValue));
     }
 
     /**
@@ -482,6 +402,7 @@ public final class Transaction {
      * Prepare the transaction. Afterward, the transaction can only be
      * committed or completely rolled back.
      */
+    @Override
     public void prepare() {
         setStatus(STATUS_PREPARED);
         store.storeTransaction(this);
@@ -490,6 +411,7 @@ public final class Transaction {
     /**
      * Commit the transaction. Afterward, this transaction is closed.
      */
+    @Override
     public void commit() {
         assert !store.isTransactionClosed(transactionId);
         Throwable ex = null;
@@ -534,6 +456,7 @@ public final class Transaction {
      *
      * @param savepointId the savepoint id
      */
+    @Override
     public void rollbackToSavepoint(long savepointId) {
         long lastState = setStatus(STATUS_ROLLING_BACK);
         long logId = getLogId(lastState);
@@ -559,6 +482,7 @@ public final class Transaction {
     /**
      * Roll the transaction back. Afterward, this transaction is closed.
      */
+    @Override
     public void rollback() {
         markTransactionEnd();
         Throwable ex = null;
@@ -608,6 +532,7 @@ public final class Transaction {
      *
      * @param timeoutMillis the new lock timeout in milliseconds
      */
+    @Override
     public void setTimeoutMillis(int timeoutMillis) {
         this.timeoutMillis = timeoutMillis > 0 ? timeoutMillis : store.timeoutMillis;
     }

@@ -460,7 +460,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
      * @return the value, or null if not found
      */
     public V getFromSnapshot(K key) {
-        switch (transaction.isolationLevel) {
+        switch (transaction.getIsolationLevel()) {
         case READ_UNCOMMITTED: {
             Snapshot<K,VersionedValue<V>> snapshot = getStatementSnapshot();
             VersionedValue<V> data = map.get(snapshot.root.root, key);
@@ -883,7 +883,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
     }
 
     private <X> TMIterator<K, V, X> chooseIterator(K from, K to, boolean reverse, boolean forEntries) {
-        switch (transaction.isolationLevel) {
+        switch (transaction.getIsolationLevel()) {
             case READ_UNCOMMITTED:
                 return new UncommittedIterator<>(this, from, to, reverse, forEntries);
             case REPEATABLE_READ:

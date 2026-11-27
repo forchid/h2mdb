@@ -418,7 +418,7 @@ public class MVTable extends TableBase {
         long total = remaining;
         Cursor cursor = scan.find(session, null, null, false);
         long i = 0;
-        Store store = session.getDatabase().getStore();
+        Store store = (Store)session.getDatabase().getStore();
 
         int bufferSize = (int) Math.min(total, database.getMaxMemoryRows() / 2);
         ArrayList<Row> buffer = new ArrayList<>(bufferSize);
@@ -479,7 +479,7 @@ public class MVTable extends TableBase {
 
     @Override
     public void removeRow(SessionLocal session, Row row) {
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (int i = indexes.size() - 1; i >= 0; i--) {
@@ -514,7 +514,7 @@ public class MVTable extends TableBase {
 
     @Override
     public void addRow(SessionLocal session, Row row) {
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (Index index : indexes) {
@@ -535,7 +535,7 @@ public class MVTable extends TableBase {
     @Override
     public void updateRow(SessionLocal session, Row oldRow, Row newRow) {
         newRow.setKey(oldRow.getKey());
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (Index index : indexes) {

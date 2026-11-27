@@ -25,15 +25,16 @@ import org.h2.api.ErrorCode;
 import org.h2.engine.Database;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
-import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.MVStoreException;
 import org.h2.mvstore.StreamStore;
 import org.h2.mvstore.WriteBuffer;
-import org.h2.mvstore.tx.TransactionStore;
 import org.h2.mvstore.type.BasicDataType;
 import org.h2.mvstore.type.ByteArrayDataType;
 import org.h2.mvstore.type.LongDataType;
+import org.h2.storage.Storage;
+import org.h2.storage.StorageMap;
+import org.h2.storage.TransactionStorage;
 import org.h2.store.CountingReaderInputStream;
 import org.h2.store.LobStorageFrontend;
 import org.h2.store.LobStorageInterface;
@@ -53,8 +54,8 @@ import org.h2.value.lob.LobDataDatabase;
  * This class stores LOB objects in the database, in maps. This is the back-end
  * i.e. the server side of the LOB storage.
  */
-public final class LobStorageMap implements LobStorageInterface
-{
+public final class LobStorageMap implements LobStorageInterface {
+
     private static final boolean TRACE = false;
 
     private final Database database;
@@ -67,7 +68,7 @@ public final class LobStorageMap implements LobStorageInterface
      * The lob metadata map. It contains the mapping from the lob id
      * (which is a long) to the blob metadata, including stream store id (which is a byte array).
      */
-    private final MVMap<Long, BlobMeta> lobMap;
+    private final StorageMap<Long, BlobMeta> lobMap;
 
     /**
      * The lob metadata map for temporary lobs. It contains the mapping from the lob id
@@ -76,14 +77,14 @@ public final class LobStorageMap implements LobStorageInterface
      * Key: lobId (long)
      * Value: streamStoreId (byte[])
      */
-    private final MVMap<Long, byte[]> tempLobMap;
+    private final StorageMap<Long, byte[]> tempLobMap;
 
     /**
      * The reference map. It is used to remove data from the stream store: if no
      * more entries for the given streamStoreId exist, the data is removed from
      * the stream store.
      */
-    private final MVMap<BlobReference,Value> refMap;
+    private final StorageMap<BlobReference,Value> refMap;
 
     private final StreamStore streamStore;
 
@@ -94,45 +95,54 @@ public final class LobStorageMap implements LobStorageInterface
      * @param txStore containing map
      * @return MVMap instance
      */
-    public static MVMap<Long, LobStorageMap.BlobMeta> openLobMap(TransactionStore txStore) {
+    public static StorageMap<Long, LobStorageMap.BlobMeta> openLobMap(TransactionStorage txStore) {
         return txStore.openMap("lobMap", LongDataType.INSTANCE, LobStorageMap.BlobMeta.Type.INSTANCE);
     }
 
     /**
      * Open map used to store LOB data
      * @param txStore containing map
-     * @return MVMap instance
+     * @return StorageMap instance
      */
-    public static MVMap<Long, byte[]> openLobDataMap(TransactionStore txStore) {
+    public static StorageMap<Long, byte[]> openLobDataMap(TransactionStorage txStore) {
         return txStore.openMap("lobData", LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
     }
 
     public LobStorageMap(Database database) {
         this.database = database;
-        Store s = database.getStore();
-        TransactionStore txStore = s.getTransactionStore();
-        mvStore = s.getMvStore();
-        if (mvStore.isVersioningRequired()) {
-            cleanupExecutor = Utils.createSingleThreadExecutor("H2-lob-cleaner", new SynchronousQueue<>());
-            mvStore.setOldestVersionTracker(oldestVersionToKeep -> {
-                if (needCleanup()) {
-                    try {
-                        cleanupExecutor.execute(() -> {
-                            if (!mvStore.isClosed()) {
-                                try {
-                                    cleanup(oldestVersionToKeep);
-                                } catch (MVStoreException e) {
-                                    mvStore.panic(e);
+        Storage s = database.getStore();
+        TransactionStorage txStore = s.getTransactionStore();
+        MVStore.TxCounter txCounter;
+        if (s instanceof Store) {
+            mvStore = ((Store)s).getMvStore();
+            if (mvStore.isVersioningRequired()) {
+                cleanupExecutor = Utils.createSingleThreadExecutor(
+                        "H2-lob-cleaner", new SynchronousQueue<>());
+                mvStore.setOldestVersionTracker(oldestVersionToKeep -> {
+                    if (needCleanup()) {
+                        try {
+                            cleanupExecutor.execute(() -> {
+                                if (!mvStore.isClosed()) {
+                                    try {
+                                        cleanup(oldestVersionToKeep);
+                                    } catch (MVStoreException e) {
+                                        mvStore.panic(e);
+                                    }
                                 }
-                            }
-                        });
-                    } catch (RejectedExecutionException ignore) {/**/}
-                }
-            });
+                            });
+                        } catch (RejectedExecutionException ignore) {/**/}
+                    }
+                });
+            } else {
+                cleanupExecutor = null;
+            }
+            txCounter = mvStore.registerVersionUsage();
         } else {
             cleanupExecutor = null;
+            mvStore = null;
+            txCounter = null;
         }
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+
         try {
             lobMap = openLobMap(txStore);
             tempLobMap = txStore.openMap("tempLobMap", LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
@@ -142,7 +152,7 @@ public final class LobStorageMap implements LobStorageInterface
              * Key: stream store block id (long).
              * Value: data (byte[]).
              */
-            MVMap<Long, byte[]> dataMap = openLobDataMap(txStore);
+            StorageMap<Long, byte[]> dataMap = openLobDataMap(txStore);
             streamStore = new StreamStore(dataMap);
             // garbage collection of the last blocks
             if (!database.isReadOnly()) {
@@ -164,13 +174,14 @@ public final class LobStorageMap implements LobStorageInterface
                 nextLobId.set( next );
             }
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
     @Override
     public ValueBlob createBlob(InputStream in, long maxLength) {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             if (maxLength != -1
                     && maxLength <= database.getMaxLengthInplaceLob()) {
@@ -194,13 +205,14 @@ public final class LobStorageMap implements LobStorageInterface
         } catch (IOException e) {
             throw DbException.convertIOException(e, null);
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
     @Override
     public ValueClob createClob(Reader reader, long maxLength) {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             // we multiple by 3 here to get the worst-case size in bytes
             if (maxLength != -1
@@ -232,7 +244,7 @@ public final class LobStorageMap implements LobStorageInterface
         } catch (IOException e) {
             throw DbException.convertIOException(e, null);
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
@@ -267,7 +279,8 @@ public final class LobStorageMap implements LobStorageInterface
 
     @Override
     public ValueLob copyLob(ValueLob old, int tableId) {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             final LobDataDatabase lobData = (LobDataDatabase) old.getLobData();
             final int type = old.getValueType();
@@ -301,14 +314,15 @@ public final class LobStorageMap implements LobStorageInterface
             }
             return lob;
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
     @Override
     public InputStream getInputStream(long lobId, long byteCount)
             throws IOException {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             byte[] streamStoreId = tempLobMap.get(lobId);
             if (streamStoreId == null) {
@@ -321,14 +335,15 @@ public final class LobStorageMap implements LobStorageInterface
             InputStream inputStream = streamStore.get(streamStoreId);
             return new LobInputStream(inputStream);
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
     @Override
     public InputStream getInputStream(long lobId, int tableId, long byteCount)
             throws IOException {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             byte[] streamStoreId;
             if (isTemporaryLob(tableId)) {
@@ -343,7 +358,7 @@ public final class LobStorageMap implements LobStorageInterface
             InputStream inputStream = streamStore.get(streamStoreId);
             return new LobInputStream(inputStream);
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
@@ -355,31 +370,34 @@ public final class LobStorageMap implements LobStorageInterface
 
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
-            MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+            MVStore.TxCounter txCounter = null;
+            if (mvStore != null) mvStore.registerVersionUsage();
             try {
                 return super.read(b, off, len);
             } finally {
-                mvStore.deregisterVersionUsage(txCounter);
+                if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
             }
         }
 
         @Override
         public int read() throws IOException {
-            MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+            MVStore.TxCounter txCounter = null;
+            if (mvStore != null) mvStore.registerVersionUsage();
             try {
                 return super.read();
             } finally {
-                mvStore.deregisterVersionUsage(txCounter);
+                if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
             }
         }
     }
 
     @Override
     public void removeAllForTable(int tableId) {
-        if (mvStore.isClosed()) {
+        if (database.getStore().isClosed()) {
             return;
         }
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             if (isTemporaryLob(tableId)) {
                 final Iterator<Long> iter = tempLobMap.keyIterator(0L);
@@ -404,7 +422,7 @@ public final class LobStorageMap implements LobStorageInterface
                 }
             }
         } finally {
-            mvStore.deregisterVersionUsage(txCounter);
+            if (mvStore != null) mvStore.deregisterVersionUsage(txCounter);
         }
     }
 
@@ -426,7 +444,7 @@ public final class LobStorageMap implements LobStorageInterface
 
     @Override
     public void close() {
-        if (cleanupExecutor != null && !cleanupExecutor.isShutdown()) {
+        if (cleanupExecutor != null && !cleanupExecutor.isShutdown() && mvStore != null) {
             mvStore.setOldestVersionTracker(null);
             Utils.shutdownExecutor(cleanupExecutor);
             if (!mvStore.isClosed() && mvStore.isVersioningRequired()) {
@@ -439,7 +457,8 @@ public final class LobStorageMap implements LobStorageInterface
     }
 
     private void cleanup(long oldestVersionToKeep) {
-        MVStore.TxCounter txCounter = mvStore.registerVersionUsage();
+        MVStore.TxCounter txCounter = null;
+        if (mvStore != null) mvStore.registerVersionUsage();
         try {
             LobRemovalInfo lobRemovalInfo;
             while ((lobRemovalInfo = pendingLobRemovals.poll()) != null
@@ -451,7 +470,7 @@ public final class LobStorageMap implements LobStorageInterface
             }
         } finally {
             // we can not call deregisterVersionUsage() due to a possible infinite recursion
-            mvStore.decrementVersionUsageCounter(txCounter);
+            if (mvStore != null) mvStore.decrementVersionUsageCounter(txCounter);
         }
     }
 
@@ -637,4 +656,5 @@ public final class LobStorageMap implements LobStorageInterface
             this.mapId = mapId;
         }
     }
+
 }
