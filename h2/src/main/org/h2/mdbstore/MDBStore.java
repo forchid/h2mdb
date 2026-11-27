@@ -122,13 +122,17 @@ public class MDBStore extends TransactionStorage {
                     .setMapSize(builder.mapSize)
                     .setMaxDbs(builder.maxDbs)
                     .setMaxReaders(builder.maxReaders);
-            File path = this.fileName == null ? this.memFile : new File(this.fileName);
-            EnvFlags defFlags = EnvFlags.MDB_NOSUBDIR;
+            File path = this.fileName == null ?
+                    this.memFile : new File(this.fileName);
+            List<EnvFlags> envFlags = new ArrayList<>(4);
+            envFlags.add(EnvFlags.MDB_NOSUBDIR);
             if (builder.readOnly) {
-                this.env = eb.open(path, defFlags, EnvFlags.MDB_RDONLY_ENV);
-            } else {
-                this.env = eb.open(path, defFlags);
+                envFlags.add(EnvFlags.MDB_RDONLY_ENV);
             }
+            if (builder.noSync || !isPersistent()) {
+                envFlags.add(EnvFlags.MDB_NOSYNC);
+            }
+            this.env = eb.open(path, envFlags.toArray(new EnvFlags[0]));
             failed = false;
         } finally {
             if (failed) closeFileLock();
@@ -734,6 +738,17 @@ public class MDBStore extends TransactionStorage {
     }
 
     /**
+     * Force all stored changes to be written to the storage.
+     * It usually doesn't need. Only need to do this when enabling
+     * {@link Builder#noSync()}.
+     *
+     */
+    public void sync() {
+        checkNotClosed();
+        this.env.sync(true);
+    }
+
+    /**
      * Close the file and the store, must wait all txn finished.
      * Commit the active txn if it's in the current thread.
      */
@@ -860,6 +875,7 @@ public class MDBStore extends TransactionStorage {
         long mapSize = 64L << 30;
         int maxDbs = 1 << 16;
         int maxReaders = 1 << 10;
+        boolean noSync;
 
         MetaType<?> metaDataType;
         DataType<?> dataType;
@@ -874,6 +890,20 @@ public class MDBStore extends TransactionStorage {
 
         public MDBStore open() {
             return new MDBStore(this);
+        }
+
+        /**
+         * Enable the flag {@link EnvFlags#MDB_NOSYNC} that provides extreme performance.
+         * When this flag enabled, the txn doesn't call fsync(), and need to call {@link #sync()}
+         * in application at appropriate time for persistency.
+         * <p>
+         * Note: it's enabled default in temporary store.
+         *
+         * @return the builder
+         */
+        public Builder noSync() {
+            this.noSync = true;
+            return this;
         }
 
         /**

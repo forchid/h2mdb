@@ -100,7 +100,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, 
     }
 
     byte[] writeKey(K key) {
-        WriteBuffer buffer = new WriteBuffer(8);
+        WriteBuffer buffer = new WriteBuffer(64);
         buffer.clear();
         this.keyType.write(buffer, key);
         buffer.getBuffer().flip();
@@ -110,7 +110,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, 
     }
 
     byte[] writeValue(V value) {
-        WriteBuffer buffer = new WriteBuffer(256);
+        WriteBuffer buffer = new WriteBuffer(8192);
         buffer.clear();
         this.valueType.write(buffer, value);
         buffer.getBuffer().flip();
@@ -399,13 +399,27 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, 
     @Override
     public V put(K key, V value) {
         V old = get(key);
-        this.dbi.put(currentTxn(), writeKey(key), writeValue(value));
+        byte[] k = writeKey(key);
+        byte[] v = writeValue(value);
+        this.dbi.put(currentTxn(), k, v);
         return old;
     }
 
+    /**
+     * Appends the given key/data pair to the end of this map. This method
+     * allows fast bulk loading when keys are already known to be in the
+     * correct order. Loading unsorted keys with this method will cause
+     * a {@link Dbi.KeyNotFoundException} error.
+     *
+     * @param key should be higher in map's order than any existing key
+     * @param value to be appended
+     */
     @Override
     public void append(K key, V value) {
-        put(key, value);
+        checkStoreNotClosed();
+        byte[] k = writeKey(key);
+        byte[] v = writeValue(value);
+        this.dbi.put(currentTxn(), k, v, PutFlags.MDB_APPEND);
     }
 
     @Override
