@@ -96,11 +96,6 @@ public final class Transaction extends org.h2.storage.Transaction {
     int timeoutMillis;
 
     /**
-     * Blocking transaction, if any
-     */
-    private volatile Transaction blockingTransaction;
-
-    /**
      * Map on which this transaction is blocked.
      */
     private String blockingMapName;
@@ -611,7 +606,8 @@ public final class Transaction extends org.h2.storage.Transaction {
         Transaction youngest = toWaitFor;
         int backstop = store.getMaxTransactionId();
         for(Transaction tx = toWaitFor, nextTx;
-            (nextTx = tx.blockingTransaction) != null && tx.getStatus() == Transaction.STATUS_OPEN && backstop > 0;
+            (nextTx = (Transaction) tx.blockingTransaction) != null
+                    && tx.getStatus() == Transaction.STATUS_OPEN && backstop > 0;
             tx = nextTx, --backstop) {
 
             if (nextTx.sequenceNum > youngest.sequenceNum) {
@@ -622,7 +618,7 @@ public final class Transaction extends org.h2.storage.Transaction {
                 if (youngest == this) {
                     return true;
                 }
-                Transaction btx = youngest.blockingTransaction;
+                Transaction btx = (Transaction) youngest.blockingTransaction;
                 if (btx != null) {
                     youngest.setStatus(STATUS_ROLLING_BACK);
                     btx.notifyAllWaitingTransactions();
@@ -638,7 +634,8 @@ public final class Transaction extends org.h2.storage.Transaction {
         StringBuilder details = new StringBuilder(
                 String.format("Transaction %d has been chosen as a deadlock victim. Details:%n", transactionId));
         for (Transaction tx = this, nextTx;
-                !visited.get(tx.transactionId) &&  (nextTx = tx.blockingTransaction) != null; tx = nextTx) {
+                !visited.get(tx.transactionId) &&  (nextTx = (Transaction) tx.blockingTransaction) != null;
+                tx = nextTx) {
             visited.set(tx.transactionId);
             details.append(String.format(
                     "Transaction %d attempts to update map <%s> entry with key <%s> modified by transaction %s%n",

@@ -73,7 +73,7 @@ public class TestMvcc4 extends TestDb {
 
         //Fire off a concurrent update.
         final CountDownLatch executedUpdate = new CountDownLatch(1);
-        new Thread() {
+        Thread t = new Thread() {
             @Override
             public void run() {
                 try {
@@ -101,7 +101,9 @@ public class TestMvcc4 extends TestDb {
                     e.printStackTrace();
                 }
             }
-        }.start();
+        };
+        t.setDaemon(true);
+        t.start();
 
         //Wait until the concurrent update has executed, but not yet committed
         try {
