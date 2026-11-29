@@ -17,14 +17,15 @@ import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.RootReference;
 import org.h2.mvstore.type.DataType;
-import org.h2.storage.StorageMap;
 import org.h2.storage.RollbackListener;
+import org.h2.storage.StorageMap;
+import org.h2.storage.Tx;
 import org.h2.value.VersionedValue;
 
 /**
  * A MV TransactionStore transaction.
  */
-public final class Transaction extends org.h2.storage.Transaction {
+public final class Transaction implements Tx {
 
     /**
      * The status of a transaction that currently in a process of rolling back
@@ -69,6 +70,11 @@ public final class Transaction extends org.h2.storage.Transaction {
      */
     final int transactionId;
 
+    /**
+     * This is really a transaction identity, because it's not re-used.
+     */
+    final long sequenceNum;
+
     /*
      * Transaction state is an atomic composite field:
      * bit  45      : flag whether transaction had rollback(s)
@@ -86,6 +92,11 @@ public final class Transaction extends org.h2.storage.Transaction {
     private MVStore.TxCounter txCounter;
 
     /**
+     * Transaction name.
+     */
+    private String name;
+
+    /**
      * Indicates whether this transaction was stored in preparedTransactions map
      */
     boolean wasStored;
@@ -94,6 +105,17 @@ public final class Transaction extends org.h2.storage.Transaction {
      * How long to wait for blocking transaction to commit or rollback.
      */
     int timeoutMillis;
+
+    /**
+     * Identification of the owner of this transaction,
+     * usually the owner is a database session.
+     */
+    private final int ownerId;
+
+    /**
+     * Blocking transaction, if any
+     */
+    private volatile Transaction blockingTransaction;
 
     /**
      * Map on which this transaction is blocked.
@@ -120,20 +142,33 @@ public final class Transaction extends org.h2.storage.Transaction {
      */
     private final Map<Integer, TransactionMap<?,?>> transactionMaps = new HashMap<>();
 
+    /**
+     * The current isolation level.
+     */
+    final IsolationLevel isolationLevel;
+
 
     Transaction(TransactionStore store, int transactionId, long sequenceNum, int status,
                 String name, long logId, int timeoutMillis, int ownerId,
                 IsolationLevel isolationLevel, RollbackListener listener) {
-        super(sequenceNum, name, ownerId, isolationLevel);
         this.store = store;
         this.transactionId = transactionId;
+        this.sequenceNum = sequenceNum;
         this.statusAndLogId = new AtomicLong(composeState(status, logId, false));
+        this.name = name;
         setTimeoutMillis(timeoutMillis);
+        this.ownerId = ownerId;
+        this.isolationLevel = isolationLevel;
         this.listener = listener;
     }
 
     public int getId() {
         return transactionId;
+    }
+
+    @Override
+    public long getSequenceNum() {
+        return sequenceNum;
     }
 
     @Override
@@ -209,8 +244,19 @@ public final class Transaction extends org.h2.storage.Transaction {
     @Override
     public void setName(String name) {
         checkNotClosed();
-        super.setName(name);
+        this.name = name;
         store.storeTransaction(this);
+    }
+
+    @Override
+    public String getName() {
+        return name;
+    }
+
+    @Override
+    public int getBlockerId() {
+        Transaction blocker = this.blockingTransaction;
+        return blocker == null ? 0 : blocker.ownerId;
     }
 
     /**
@@ -234,6 +280,30 @@ public final class Transaction extends org.h2.storage.Transaction {
     }
 
     /**
+     * Returns the isolation level of this transaction.
+     *
+     * @return the isolation level of this transaction
+     */
+    @Override
+    public IsolationLevel getIsolationLevel() {
+        return isolationLevel;
+    }
+
+    @Override
+    public boolean isReadCommitted() {
+        return isolationLevel == IsolationLevel.READ_COMMITTED;
+    }
+
+    /**
+     * Whether this transaction has isolation level READ_COMMITTED or below.
+     * @return true if isolation level is READ_COMMITTED or READ_UNCOMMITTED
+     */
+    @Override
+    public boolean allowNonRepeatableRead() {
+        return isolationLevel.allowNonRepeatableRead();
+    }
+
+    /**
      * Mark an entry into a new SQL statement execution within this transaction.
      *
      * @param maps
@@ -241,7 +311,7 @@ public final class Transaction extends org.h2.storage.Transaction {
      */
     @SuppressWarnings({"unchecked","rawtypes"})
     @Override
-    public void markStatementStart(HashSet<StorageMap<Object, VersionedValue<Object>>> maps) {
+    public void markStatementStart(HashSet<StorageMap<Object,VersionedValue<Object>>> maps) {
         markStatementEnd();
         if (txCounter == null && store.store.isVersioningRequired()) {
             txCounter = store.store.registerVersionUsage();
@@ -254,10 +324,10 @@ public final class Transaction extends org.h2.storage.Transaction {
             VersionedBitSet committingTransactions;
             do {
                 committingTransactions = store.committingTransactions.get();
-                for (StorageMap<Object,VersionedValue<Object>> map : maps) {
-                    MVMap<Object, VersionedValue<Object>> m = (MVMap<Object, VersionedValue<Object>>) map;
-                    TransactionMap<?,?> txMap = openMapX(m);
-                    txMap.setStatementSnapshot(new Snapshot(m.flushAndGetRoot(), committingTransactions.bits));
+                for (StorageMap<Object,VersionedValue<Object>> m : maps) {
+                    MVMap<Object,VersionedValue<Object>> map = (MVMap<Object,VersionedValue<Object>>) m;
+                    TransactionMap<?,?> txMap = openMapX(map);
+                    txMap.setStatementSnapshot(new Snapshot(map.flushAndGetRoot(), committingTransactions.bits));
                 }
                 if (isReadCommitted()) {
                     undoLogRootReferences = store.collectUndoLogRootReferences();
@@ -268,8 +338,9 @@ public final class Transaction extends org.h2.storage.Transaction {
             // and committingTransactions mask tells us which of seemingly uncommitted changes
             // should be considered as committed.
             // Subsequent processing uses this snapshot info only.
-            for (StorageMap<Object,VersionedValue<Object>> map : maps) {
-                TransactionMap<?,?> txMap = openMapX((MVMap<Object, VersionedValue<Object>>)map);
+            for (StorageMap<Object,VersionedValue<Object>> m : maps) {
+                MVMap<Object,VersionedValue<Object>> map = (MVMap<Object,VersionedValue<Object>>)m;
+                TransactionMap<?,?> txMap = openMapX(map);
                 txMap.promoteSnapshot();
             }
         }
@@ -367,8 +438,8 @@ public final class Transaction extends org.h2.storage.Transaction {
      * @return the transaction map
      */
     public <K, V> TransactionMap<K, V> openMap(String name,
-                                                DataType<K> keyType,
-                                                DataType<V> valueType) {
+                                               DataType<K> keyType,
+                                               DataType<V> valueType) {
         MVMap<K, VersionedValue<V>> map = store.openVersionedMap(name, keyType, valueType);
         return openMapX(map);
     }
@@ -505,8 +576,8 @@ public final class Transaction extends org.h2.storage.Transaction {
 
     private static boolean isActive(int status) {
         return status != STATUS_CLOSED
-            && status != STATUS_COMMITTED
-            && status != STATUS_ROLLED_BACK;
+                && status != STATUS_COMMITTED
+                && status != STATUS_ROLLED_BACK;
     }
 
     /**
@@ -606,8 +677,7 @@ public final class Transaction extends org.h2.storage.Transaction {
         Transaction youngest = toWaitFor;
         int backstop = store.getMaxTransactionId();
         for(Transaction tx = toWaitFor, nextTx;
-            (nextTx = (Transaction) tx.blockingTransaction) != null
-                    && tx.getStatus() == Transaction.STATUS_OPEN && backstop > 0;
+            (nextTx = tx.blockingTransaction) != null && tx.getStatus() == Transaction.STATUS_OPEN && backstop > 0;
             tx = nextTx, --backstop) {
 
             if (nextTx.sequenceNum > youngest.sequenceNum) {
@@ -618,7 +688,7 @@ public final class Transaction extends org.h2.storage.Transaction {
                 if (youngest == this) {
                     return true;
                 }
-                Transaction btx = (Transaction) youngest.blockingTransaction;
+                Transaction btx = youngest.blockingTransaction;
                 if (btx != null) {
                     youngest.setStatus(STATUS_ROLLING_BACK);
                     btx.notifyAllWaitingTransactions();
@@ -634,8 +704,7 @@ public final class Transaction extends org.h2.storage.Transaction {
         StringBuilder details = new StringBuilder(
                 String.format("Transaction %d has been chosen as a deadlock victim. Details:%n", transactionId));
         for (Transaction tx = this, nextTx;
-                !visited.get(tx.transactionId) &&  (nextTx = (Transaction) tx.blockingTransaction) != null;
-                tx = nextTx) {
+             !visited.get(tx.transactionId) &&  (nextTx = tx.blockingTransaction) != null; tx = nextTx) {
             visited.set(tx.transactionId);
             details.append(String.format(
                     "Transaction %d attempts to update map <%s> entry with key <%s> modified by transaction %s%n",
@@ -724,4 +793,5 @@ public final class Transaction extends org.h2.storage.Transaction {
     private static String getStatusName(int status) {
         return status >= 0 && status < STATUS_NAMES.length ? STATUS_NAMES[status] : "UNKNOWN_STATUS_" + status;
     }
+
 }

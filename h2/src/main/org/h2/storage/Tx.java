@@ -12,24 +12,24 @@ import org.h2.value.VersionedValue;
 import java.util.HashSet;
 
 /**
- * A base transaction of MVTransaction, or MDBTransaction etc.
+ * A transaction abstraction of MVTransaction or MDBTransaction etc.
  */
-public abstract class Transaction {
+public interface Tx {
 
     /**
      * The status of a closed transaction (committed or rolled back).
      */
-    public static final int STATUS_CLOSED = 0;
+    int STATUS_CLOSED = 0;
 
     /**
      * The status of an open transaction.
      */
-    public static final int STATUS_OPEN = 1;
+    int STATUS_OPEN = 1;
 
     /**
      * The status of a prepared transaction.
      */
-    public static final int STATUS_PREPARED = 2;
+    int STATUS_PREPARED = 2;
 
     /**
      * The status of a transaction that has been logically committed or rather
@@ -45,56 +45,23 @@ public abstract class Transaction {
      * When opening a store, such transactions will automatically
      * be processed and closed as committed.
      */
-    public static final int STATUS_COMMITTED = 3;
-
-    /**
-     * Identification of the owner of this transaction,
-     * usually the owner is a database session.
-     */
-    protected final int ownerId;
-
-    /**
-     * Transaction name.
-     */
-    private String name;
-
-    /**
-     * This is really a transaction identity, because it's not re-used.
-     */
-    protected final long sequenceNum;
-
-    /**
-     * The current isolation level.
-     */
-    protected final IsolationLevel isolationLevel;
-
-    /**
-     * Blocking transaction, if any
-     */
-    protected volatile Transaction blockingTransaction;
-
-    protected Transaction(long sequenceNum, String name, int ownerId, IsolationLevel isolationLevel) {
-        this.sequenceNum = sequenceNum;
-        this.name = name;
-        this.ownerId = ownerId;
-        this.isolationLevel = isolationLevel;
-    }
+    int STATUS_COMMITTED = 3;
 
     /**
      * Prepare the transaction. Afterward, the transaction can only be
      * committed or completely rolled back.
      */
-    public abstract void prepare();
+    void prepare();
 
     /**
      * Commit the transaction. Afterward, this transaction is closed.
      */
-    public abstract void commit();
+    void commit();
 
     /**
      * Roll the transaction back. Afterward, this transaction is closed.
      */
-    public abstract void rollback();
+    void rollback();
 
     /**
      * Roll back to the given savepoint. This is only allowed if the
@@ -102,21 +69,21 @@ public abstract class Transaction {
      *
      * @param savepointId the savepoint id
      */
-    public abstract void rollbackToSavepoint(long savepointId);
+    void rollbackToSavepoint(long savepointId);
 
     /**
      * Create a new savepoint.
      *
      * @return the savepoint id
      */
-    public abstract long setSavepoint();
+    long setSavepoint();
 
     /**
      * Returns whether statement dependencies are currently set.
      *
      * @return whether statement dependencies are currently set
      */
-    public abstract boolean hasStatementDependencies();
+    boolean hasStatementDependencies();
 
     /**
      * Mark an entry into a new SQL statement execution within this transaction.
@@ -124,65 +91,50 @@ public abstract class Transaction {
      * @param maps
      *            set of maps used by transaction or statement is about to be executed
      */
-    public abstract void markStatementStart(HashSet<StorageMap<Object, VersionedValue<Object>>> maps);
+    void markStatementStart(HashSet<StorageMap<Object, VersionedValue<Object>>> maps);
 
     /**
      * Mark an exit from SQL statement execution within this transaction.
      */
-    public abstract void markStatementEnd();
+    void markStatementEnd();
 
-    public abstract int getStatus();
+    int getStatus();
 
     /**
      * Determine if any database changes were made as part of this transaction.
      *
      * @return true if there are changes to commit, false otherwise
      */
-    public abstract boolean hasChanges();
+    boolean hasChanges();
 
-    public int getBlockerId() {
-        Transaction blocker = this.blockingTransaction;
-        return blocker == null ? 0 : blocker.ownerId;
-    }
+    int getBlockerId();
 
-    public long getSequenceNum() {
-        return sequenceNum;
-    }
+    long getSequenceNum();
 
-    public void setName(String name) {
-        this.name = name;
-    }
+    void setName(String name);
 
-    public String getName() {
-        return name;
-    }
+    String getName();
 
     /**
      * Returns the isolation level of this transaction.
      *
      * @return the isolation level of this transaction
      */
-    public IsolationLevel getIsolationLevel() {
-        return isolationLevel;
-    }
+    IsolationLevel getIsolationLevel();
 
-    protected boolean isReadCommitted() {
-        return isolationLevel == IsolationLevel.READ_COMMITTED;
-    }
+    boolean isReadCommitted();
 
     /**
      * Whether this transaction has isolation level READ_COMMITTED or below.
      * @return true if isolation level is READ_COMMITTED or READ_UNCOMMITTED
      */
-    public boolean allowNonRepeatableRead() {
-        return isolationLevel.allowNonRepeatableRead();
-    }
+    boolean allowNonRepeatableRead();
 
     /**
      * Sets the new lock timeout.
      *
      * @param timeoutMillis the new lock timeout in milliseconds
      */
-    public abstract void setTimeoutMillis(int timeoutMillis);
+    void setTimeoutMillis(int timeoutMillis);
 
 }

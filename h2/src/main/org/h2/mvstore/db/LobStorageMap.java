@@ -34,7 +34,7 @@ import org.h2.mvstore.type.ByteArrayDataType;
 import org.h2.mvstore.type.LongDataType;
 import org.h2.storage.Storage;
 import org.h2.storage.StorageMap;
-import org.h2.storage.TransactionStorage;
+import org.h2.storage.TxStore;
 import org.h2.store.CountingReaderInputStream;
 import org.h2.store.LobStorageFrontend;
 import org.h2.store.LobStorageInterface;
@@ -95,7 +95,7 @@ public final class LobStorageMap implements LobStorageInterface {
      * @param txStore containing map
      * @return MVMap instance
      */
-    public static StorageMap<Long, LobStorageMap.BlobMeta> openLobMap(TransactionStorage txStore) {
+    public static StorageMap<Long, LobStorageMap.BlobMeta> openLobMap(TxStore txStore) {
         return txStore.openMap("lobMap", LongDataType.INSTANCE, LobStorageMap.BlobMeta.Type.INSTANCE);
     }
 
@@ -104,14 +104,14 @@ public final class LobStorageMap implements LobStorageInterface {
      * @param txStore containing map
      * @return StorageMap instance
      */
-    public static StorageMap<Long, byte[]> openLobDataMap(TransactionStorage txStore) {
+    public static StorageMap<Long, byte[]> openLobDataMap(TxStore txStore) {
         return txStore.openMap("lobData", LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
     }
 
     public LobStorageMap(Database database) {
         this.database = database;
         Storage s = database.getStore();
-        TransactionStorage txStore = s.getTransactionStore();
+        TxStore txStore = s.getTransactionStore();
         MVStore.TxCounter txCounter;
         if (s instanceof Store) {
             mvStore = ((Store)s).getMvStore();

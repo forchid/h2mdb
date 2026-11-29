@@ -355,7 +355,7 @@ public final class MVStore implements AutoCloseable {
      *                  This fileStore will be closed here.
      */
     public static void compact(String sourceFileName, String targetFileName, boolean compress,
-                                FileStore<?> fileStore) {
+                               FileStore<?> fileStore) {
         try {
             FileUtils.delete(targetFileName);
             Builder targetBuilder = new Builder();
@@ -416,22 +416,22 @@ public final class MVStore implements AutoCloseable {
                     Math.max(1, Runtime.getRuntime().availableProcessors() / 4));
             ExecutorService pool = Executors.newFixedThreadPool(poolSize);
             CompletableFuture.allOf(
-                // We are going to cheat a little bit in the copyFrom() by employing "incomplete" pages,
-                // which would be spared of saving, but save completed pages underneath,
-                // and those may appear as dead (non-reachable).
-                // That's why it is important to preserve all chunks
-                // created in the process, especially if retention time
-                // is set to a lower value, or even 0.
-                source.getMapNames().stream().map(mapName ->
-                    CompletableFuture.runAsync(() -> {
-                        MVMap.Builder<Object, Object> mp = createGenericMapBuilder(mapName);
-                        MVMap<Object, Object> sourceMap = source.openMap(mapName, mp);
-                        MVMap<Object, Object> targetMap = target.openMap(mapName, mp);
-                        targetMap.copyFrom(sourceMap);
-                        targetMeta.put(MVMap.getMapKey(targetMap.getId()),
+                    // We are going to cheat a little bit in the copyFrom() by employing "incomplete" pages,
+                    // which would be spared of saving, but save completed pages underneath,
+                    // and those may appear as dead (non-reachable).
+                    // That's why it is important to preserve all chunks
+                    // created in the process, especially if retention time
+                    // is set to a lower value, or even 0.
+                    source.getMapNames().stream().map(mapName ->
+                            CompletableFuture.runAsync(() -> {
+                                MVMap.Builder<Object, Object> mp = createGenericMapBuilder(mapName);
+                                MVMap<Object, Object> sourceMap = source.openMap(mapName, mp);
+                                MVMap<Object, Object> targetMap = target.openMap(mapName, mp);
+                                targetMap.copyFrom(sourceMap);
+                                targetMeta.put(MVMap.getMapKey(targetMap.getId()),
                                         sourceMeta.get(MVMap.getMapKey(sourceMap.getId())));
-                    }, pool)
-                ).toArray(CompletableFuture[]::new)
+                            }, pool)
+                    ).toArray(CompletableFuture[]::new)
             ).join();
             pool.shutdownNow();
             // this will end hacky mode of operation with incomplete pages
@@ -1320,7 +1320,7 @@ public final class MVStore implements AutoCloseable {
      */
     long getOldestVersionToKeep() {
         return Math.min(oldestVersionToKeep.get(),
-                        Math.max(currentVersion - versionsToKeep, INITIAL_VERSION));
+                Math.max(currentVersion - versionsToKeep, INITIAL_VERSION));
     }
 
     private void setOldestVersionToKeep(long version) {
@@ -1329,7 +1329,7 @@ public final class MVStore implements AutoCloseable {
             long current = oldestVersionToKeep.get();
             // Oldest version may only advance, never goes back
             success = version <= current ||
-                        oldestVersionToKeep.compareAndSet(current, version);
+                    oldestVersionToKeep.compareAndSet(current, version);
         } while (!success);
         assert version <= currentVersion : version + " <= " + currentVersion;
 
@@ -1673,7 +1673,7 @@ public final class MVStore implements AutoCloseable {
 
     public void populateInfo(BiConsumer<String, String> consumer) {
         consumer.accept("info.UPDATE_FAILURE_PERCENT",
-            String.format(Locale.ENGLISH, "%.2f%%", 100 * getUpdateFailureRatio()));
+                String.format(Locale.ENGLISH, "%.2f%%", 100 * getUpdateFailureRatio()));
         consumer.accept("info.LEAF_RATIO", Integer.toString(getLeafRatio()));
 
         if (isVersioningRequired()) {
@@ -1916,7 +1916,7 @@ public final class MVStore implements AutoCloseable {
         private volatile int counter;
 
         private static final AtomicIntegerFieldUpdater<TxCounter> counterUpdater =
-                                        AtomicIntegerFieldUpdater.newUpdater(TxCounter.class, "counter");
+                AtomicIntegerFieldUpdater.newUpdater(TxCounter.class, "counter");
 
 
         TxCounter(long version) {
@@ -2210,4 +2210,5 @@ public final class MVStore implements AutoCloseable {
             return new Builder((HashMap) DataUtils.parseMap(s));
         }
     }
+
 }

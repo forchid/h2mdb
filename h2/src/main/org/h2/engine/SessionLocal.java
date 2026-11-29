@@ -42,7 +42,7 @@ import org.h2.message.TraceSystem;
 import org.h2.mvstore.db.MVIndex;
 import org.h2.mvstore.db.MVTable;
 import org.h2.storage.Storage;
-import org.h2.storage.Transaction;
+import org.h2.storage.Tx;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
@@ -219,7 +219,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     private ArrayList<ValueLob> temporaryLobs;
 
-    private Transaction transaction;
+    private Tx transaction;
     private final AtomicReference<State> state = new AtomicReference<>(State.INIT);
     private long startStatement = -1;
 
@@ -551,7 +551,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
     public void setLockTimeout(int lockTimeout) {
         this.lockTimeout = lockTimeout;
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (tx != null) {
             tx.setTimeoutMillis(lockTimeout);
         }
@@ -686,7 +686,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public void commit(boolean ddl) {
         beforeCommitOrRollback();
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (tx != null) {
             try {
                 markUsedTablesAsUpdated();
@@ -796,7 +796,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             getDatabase().releaseDatabaseObjectIds(idsToRelease);
             idsToRelease = null;
         }
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (tx != null && !tx.allowNonRepeatableRead()) {
             snapshotDataModificationId = getDatabase().getNextModificationDataId();
         }
@@ -834,7 +834,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public void rollbackTo(Savepoint savepoint) {
         int index = savepoint == null ? 0 : savepoint.logIndex;
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (tx != null) {
             markUsedTablesAsUpdated();
             if (savepoint == null) {
@@ -866,8 +866,8 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
     @Override
     public boolean hasPendingTransaction() {
-        Transaction tx = transaction;
-        return containsUncommitted(tx) && tx.getStatus() != Transaction.STATUS_PREPARED;
+        Tx tx = transaction;
+        return containsUncommitted(tx) && tx.getStatus() != Tx.STATUS_PREPARED;
     }
 
     /**
@@ -1119,7 +1119,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      *
      * @return true if yes
      */
-    private static boolean containsUncommitted(Transaction tx) {
+    private static boolean containsUncommitted(Tx tx) {
         return tx != null && tx.hasChanges();
     }
 
@@ -1608,7 +1608,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     public Value getTransactionId() {
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (!containsUncommitted(tx)) {
             return ValueNull.INSTANCE;
         }
@@ -1629,7 +1629,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      *
      * @return the transaction
      */
-    public Transaction getTransaction() {
+    public Tx getTransaction() {
         if (transaction == null) {
             Storage store = getDatabase().getStore();
             if (store.isClosed()) {
@@ -1656,7 +1656,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     @SuppressWarnings("incomplete-switch")
     public void startStatementWithinTransaction(Command command) {
-        Transaction transaction = getTransaction();
+        Tx transaction = getTransaction();
         if (transaction != null) {
             HashSet<StorageMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
             if (command != null) {
@@ -1730,7 +1730,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public void endStatement() {
         setCurrentCommand(null);
-        Transaction tx = transaction;
+        Tx tx = transaction;
         if (tx != null) {
             tx.markStatementEnd();
         }
@@ -1798,7 +1798,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     public int getBlockingSessionId() {
-        Transaction tx = transaction;
+        Tx tx = transaction;
         return tx != null ? tx.getBlockerId() : 0;
     }
 

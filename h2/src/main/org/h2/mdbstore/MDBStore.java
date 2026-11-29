@@ -8,7 +8,7 @@ package org.h2.mdbstore;
 
 import org.h2.engine.Constants;
 import org.h2.mvstore.type.*;
-import org.h2.storage.TransactionStorage;
+import org.h2.storage.TxStore;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
 import org.lmdbjava.*;
@@ -34,7 +34,7 @@ import static java.lang.ThreadLocal.withInitial;
 /**
  * The MDB store that holds a LMDB env, supports Dbi(map) ops and txn management.
  */
-public class MDBStore extends TransactionStorage {
+public class MDBStore implements TxStore {
 
     /**
      * Store is open.

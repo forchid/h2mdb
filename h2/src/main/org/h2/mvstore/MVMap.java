@@ -15,7 +15,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -33,7 +32,7 @@ import org.h2.util.MemoryEstimator;
  * @param <K> the key class
  * @param <V> the value class
  */
-public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V>, StorageMap<K, V> {
+public class MVMap<K, V> extends AbstractMap<K, V> implements StorageMap<K, V> {
 
     /**
      * The store.
@@ -92,7 +91,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
     }
 
     private MVMap(MVStore store, DataType<K> keyType, DataType<V> valueType, int id, long createVersion,
-            AtomicReference<RootReference<K,V>> root, int keysPerPage, boolean singleWriter) {
+                  AtomicReference<RootReference<K,V>> root, int keysPerPage, boolean singleWriter) {
         this.store = store;
         this.id = id;
         this.createVersion = createVersion;
@@ -561,7 +560,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      */
     static <X> boolean areValuesEqual(DataType<X> datatype, X a, X b) {
         return a == b
-            || a != null && b != null && datatype.compare(a, b) == 0;
+                || a != null && b != null && datatype.compare(a, b) == 0;
     }
 
     /**
@@ -802,6 +801,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the name
      */
+    @Override
     public final String getName() {
         return store.getMapName(id);
     }
@@ -903,7 +903,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      * @return new RootReference or null if update failed
      */
     protected static <K,V> boolean updateRoot(RootReference<K,V> expectedRootReference, Page<K,V> newRootPage,
-            int attemptUpdateCounter) {
+                                              int attemptUpdateCounter) {
         return expectedRootReference.updateRootPage(newRootPage, attemptUpdateCounter) != null;
     }
 
@@ -1016,7 +1016,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
         if (readOnly) {
             throw DataUtils.newUnsupportedOperationException(
                     "This map is read-only; need to call " +
-                    "the method on the writable map");
+                            "the method on the writable map");
         }
         DataUtils.checkArgument(version >= createVersion,
                 "Unknown version {0}; this map was created in version is {1}",
@@ -1342,7 +1342,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
     }
 
     private static <K,V> Page<K,V> replacePage(CursorPos<K,V> path, Page<K,V> replacement,
-            IntValueHolder unsavedMemoryHolder) {
+                                               IntValueHolder unsavedMemoryHolder) {
         int unsavedMemory = replacement.isSaved() ? 0 : replacement.getMemory();
         while (path != null) {
             Page<K,V> parent = path.page;
@@ -1991,11 +1991,11 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
     }
 
     private static <K, V> int estimateContention(RootReference<K, V> rootReference,
-            RootReference<K, V> oldRootReference) {
+                                                 RootReference<K, V> oldRootReference) {
         int contention = 1;
         if (oldRootReference != null) {
             long updateAttemptCounter = rootReference.updateAttemptCounter -
-                                        oldRootReference.updateAttemptCounter;
+                    oldRootReference.updateAttemptCounter;
             assert updateAttemptCounter >= 0 : updateAttemptCounter;
             long updateCounter = rootReference.updateCounter - oldRootReference.updateCounter;
             assert updateCounter >= 0 : updateCounter;
@@ -2033,9 +2033,9 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
             RootReference<K,V> rootReference = getRoot();
             assert rootReference.isLockedByCurrentThread();
             updatedRootReference = rootReference.updatePageAndLockedStatus(
-                                        newRootPage == null ? rootReference.root : newRootPage,
-                                        false,
-                                        appendCounter == -1 ? rootReference.getAppendCounter() : appendCounter
+                    newRootPage == null ? rootReference.root : newRootPage,
+                    false,
+                    appendCounter == -1 ? rootReference.getAppendCounter() : appendCounter
             );
         } while(updatedRootReference == null);
 
@@ -2110,7 +2110,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
         public Decision decide(V existingValue, V providedValue) {
             assert decision == null;
             decision = !areValuesEqual(dataType, expectedValue, existingValue) ? Decision.ABORT :
-                                            providedValue == null ? Decision.REMOVE : Decision.PUT;
+                    providedValue == null ? Decision.REMOVE : Decision.PUT;
             return decision;
         }
 
@@ -2185,4 +2185,5 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
 
         IntValueHolder() {}
     }
+
 }

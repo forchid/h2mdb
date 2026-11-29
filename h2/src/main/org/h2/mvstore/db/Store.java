@@ -6,11 +6,12 @@
 package org.h2.mvstore.db;
 
 import java.io.IOException;
-import java.util.Set;
-import java.util.List;
 import java.util.ArrayList;
-import java.util.Map;
+import java.util.BitSet;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
@@ -20,8 +21,6 @@ import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
-import org.h2.storage.RollbackListener;
-import org.h2.storage.Storage;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.FileStore;
@@ -31,9 +30,12 @@ import org.h2.mvstore.MVStoreTool;
 import org.h2.mvstore.tx.Transaction;
 import org.h2.mvstore.tx.TransactionStore;
 import org.h2.mvstore.type.MetaType;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.Storage;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.HasSQL;
+import org.h2.util.StringUtils;
 import org.h2.util.Utils;
 import org.h2.value.TypeInfo;
 import org.h2.value.Typed;
@@ -42,7 +44,7 @@ import org.h2.value.Value;
 /**
  * A store with open tables.
  */
-public final class Store extends Storage {
+public final class Store implements Storage {
 
     /**
      * Convert password from byte[] to char[].
@@ -57,6 +59,12 @@ public final class Store extends Storage {
         }
         return password;
     }
+
+    /**
+     * The map of open tables.
+     * Key: the map name, value: the table.
+     */
+    private final ConcurrentHashMap<String, MVTable> tableMap = new ConcurrentHashMap<>();
 
     /**
      * The store.
@@ -148,16 +156,6 @@ public final class Store extends Storage {
         }
     }
 
-    @Override
-    public void init(RollbackListener listener) {
-        this.transactionStore.init(listener);
-    }
-
-    @Override
-    public boolean isClosed() {
-        return this.mvStore.isClosed();
-    }
-
     /**
      * Convert a MVStoreException to the similar exception used
      * for the table/sql layers.
@@ -167,22 +165,22 @@ public final class Store extends Storage {
      */
     DbException convertMVStoreException(MVStoreException e) {
         switch (e.getErrorCode()) {
-        case DataUtils.ERROR_CLOSED:
-            throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, fileName);
-        case DataUtils.ERROR_UNSUPPORTED_FORMAT:
-            throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, fileName);
-        case DataUtils.ERROR_FILE_CORRUPT:
-            if (encrypted) {
-                throw DbException.get(ErrorCode.FILE_ENCRYPTION_ERROR_1, e, fileName);
-            }
-            throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, fileName);
-        case DataUtils.ERROR_FILE_LOCKED:
-            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
-        case DataUtils.ERROR_READING_FAILED:
-        case DataUtils.ERROR_WRITING_FAILED:
-            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
-        default:
-            throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
+            case DataUtils.ERROR_CLOSED:
+                throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, fileName);
+            case DataUtils.ERROR_UNSUPPORTED_FORMAT:
+                throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, fileName);
+            case DataUtils.ERROR_FILE_CORRUPT:
+                if (encrypted) {
+                    throw DbException.get(ErrorCode.FILE_ENCRYPTION_ERROR_1, e, fileName);
+                }
+                throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, fileName);
+            case DataUtils.ERROR_FILE_LOCKED:
+                throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
+            case DataUtils.ERROR_READING_FAILED:
+            case DataUtils.ERROR_WRITING_FAILED:
+                throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
+            default:
+                throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
         }
     }
 
@@ -197,7 +195,7 @@ public final class Store extends Storage {
         TypeInfo type = e.getType();
         if (type.getValueType() == Value.UNKNOWN) {
             return DbException.get(ErrorCode.UNKNOWN_DATA_TYPE_1,
-                                    (e instanceof HasSQL ? (HasSQL) e : type).getTraceSQL());
+                    (e instanceof HasSQL ? (HasSQL) e : type).getTraceSQL());
         }
         return DbException.get(ErrorCode.INVALID_VALUE_2, type.getTraceSQL(), param);
     }
@@ -207,8 +205,24 @@ public final class Store extends Storage {
     }
 
     @Override
+    public void init(RollbackListener listener) {
+        this.transactionStore.init(listener);
+    }
+
+    @Override
     public TransactionStore getTransactionStore() {
         return transactionStore;
+    }
+
+    /**
+     * Get MVTable by table name.
+     *
+     * @param tableName table name
+     * @return MVTable
+     */
+    @Override
+    public MVTable getTable(String tableName) {
+        return tableMap.get(tableName);
     }
 
     /**
@@ -217,7 +231,6 @@ public final class Store extends Storage {
      * @param data CreateTableData
      * @return table created
      */
-    @Override
     public MVTable createTable(CreateTableData data) {
         try {
             MVTable table = new MVTable(data, this);
@@ -228,23 +241,27 @@ public final class Store extends Storage {
         }
     }
 
-    @Override
-    public boolean isReadOnly() {
-        return this.mvStore.getFileStore().isReadOnly();
-    }
-
     /**
      * Remove a table.
      *
      * @param table the table
      */
-    @Override
     public void removeTable(MVTable table) {
         try {
             tableMap.remove(table.getMapName());
         } catch (MVStoreException e) {
             throw convertMVStoreException(e);
         }
+    }
+
+    @Override
+    public boolean isReadOnly() {
+        return this.mvStore.isReadOnly();
+    }
+
+    @Override
+    public boolean isClosed() {
+        return this.mvStore.isClosed();
     }
 
     /**
@@ -257,6 +274,9 @@ public final class Store extends Storage {
         }
     }
 
+    /**
+     * Close the store, without persisting changes.
+     */
     @Override
     public void closeImmediately() {
         try {
@@ -272,18 +292,23 @@ public final class Store extends Storage {
         return this.transactionStore.begin(listener, timeoutMillis, ownerId, isolationLevel);
     }
 
+    /**
+     * Remove all temporary maps.
+     *
+     * @param objectIds the ids of the objects to keep
+     */
     @Override
-    protected Set<String> getMapNames() {
-        return mvStore.getMapNames();
-    }
-
-    @Override
-    protected void removeMap(String name) {
-        mvStore.removeMap(name);
-    }
-
-    public void backup(ZipOutputStream out) throws IOException {
-        this.mvStore.getFileStore().backup(out);
+    public void removeTemporaryMaps(BitSet objectIds) {
+        for (String mapName : mvStore.getMapNames()) {
+            if (mapName.startsWith("temp.")) {
+                mvStore.removeMap(mapName);
+            } else if (mapName.startsWith("table.") || mapName.startsWith("index.")) {
+                int id = StringUtils.parseUInt31(mapName, mapName.indexOf('.') + 1, mapName.length());
+                if (!objectIds.get(id)) {
+                    mvStore.removeMap(mapName);
+                }
+            }
+        }
     }
 
     /**
@@ -301,20 +326,13 @@ public final class Store extends Storage {
      * @param session the session
      * @param transactionName the transaction name (may be null)
      */
-    @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
-        org.h2.storage.Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         t.setName(transactionName);
         t.prepare();
         mvStore.commit();
     }
 
-    @Override
-    public Throwable getPanicException() {
-        return this.mvStore.getPanicException();
-    }
-
-    @Override
     public ArrayList<InDoubtTransaction> getInDoubtTransactions() {
         List<Transaction> list = transactionStore.getOpenTransactions();
         ArrayList<InDoubtTransaction> result = Utils.newSmallArrayList();
@@ -326,6 +344,11 @@ public final class Store extends Storage {
         return result;
     }
 
+    /**
+     * Set the maximum memory to be used by the cache.
+     *
+     * @param kb the maximum size in KB
+     */
     @Override
     public void setCacheSize(int kb) {
         mvStore.setCacheSize(kb);
@@ -334,10 +357,14 @@ public final class Store extends Storage {
     /**
      * Force the changes to disk.
      */
-    @Override
     public void sync() {
         flush();
         mvStore.sync();
+    }
+
+    @Override
+    public void backup(ZipOutputStream out) throws IOException {
+        this.mvStore.getFileStore().backup(out);
     }
 
     /**
@@ -353,6 +380,13 @@ public final class Store extends Storage {
         mvStore.compactFile(maxCompactTime);
     }
 
+    /**
+     * Close the store. Pending changes are persisted.
+     *
+     * @param allowedCompactionTime time (in milliseconds) allotted for store
+     *                              housekeeping activity, 0 means none,
+     *                              -1 means unlimited time (i.e.full compaction)
+     */
     @Override
     public void close(int allowedCompactionTime) {
         try {
@@ -390,6 +424,11 @@ public final class Store extends Storage {
     @Override
     public void populateInfo(BiConsumer<String, String> consumer) {
         this.mvStore.populateInfo(consumer);
+    }
+
+    @Override
+    public Throwable getPanicException() {
+        return this.mvStore.getPanicException();
     }
 
     @Override

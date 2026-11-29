@@ -12,28 +12,19 @@ import org.h2.engine.SessionLocal;
 import org.h2.mvstore.db.MVTable;
 import org.h2.store.InDoubtTransaction;
 import org.h2.table.Table;
-import org.h2.util.StringUtils;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
 /**
  * A storage engine with open tables for database, represents the
- * underlying store components such as MVStore db store, MDBStore.
+ * underlying store components such as MVStore or MDBStore db store.
  */
-public abstract class Storage {
-
-    /**
-     * The map of open tables.
-     * Key: the map name, value: the table.
-     */
-    protected final ConcurrentHashMap<String, MVTable> tableMap = new ConcurrentHashMap<>();
+public interface Storage {
 
     /**
      * Initialize the store. This is needed before a transaction can be opened.
@@ -42,9 +33,9 @@ public abstract class Storage {
      *
      * @param listener to notify about transaction rollback
      */
-    public abstract void init(RollbackListener listener);
+    void init(RollbackListener listener);
 
-    public abstract TransactionStorage getTransactionStore();
+    TxStore getTransactionStore();
 
     /**
      * Create a table.
@@ -52,22 +43,22 @@ public abstract class Storage {
      * @param data CreateTableData
      * @return table created
      */
-    public abstract Table createTable(CreateTableData data);
+    Table createTable(CreateTableData data);
 
     /**
      * Remove a table.
      *
      * @param table the table
      */
-    public abstract void removeTable(MVTable table);
+    void removeTable(MVTable table);
 
-    public abstract boolean isReadOnly();
+    boolean isReadOnly();
 
     /**
      * Determine that store is open, or wait for it to be closed (by other thread)
      * @return true if store is open, false otherwise
      */
-    public abstract boolean isClosed();
+    boolean isClosed();
 
     /**
      * Close the store. Pending changes are persisted.
@@ -76,12 +67,12 @@ public abstract class Storage {
      *                              housekeeping activity, 0 means none,
      *                              -1 means unlimited time (i.e.full compaction)
      */
-    public abstract void close(int allowedCompactionTime);
+    void close(int allowedCompactionTime);
 
     /**
      * Close the store, without persisting changes.
      */
-    public abstract void closeImmediately();
+    void closeImmediately();
 
     /**
      * Begin a new transaction.
@@ -91,16 +82,16 @@ public abstract class Storage {
      * @param isolationLevel of new transaction
      * @return the transaction
      */
-    public abstract Transaction begin(RollbackListener listener, int timeoutMillis,
-                                      int ownerId, IsolationLevel isolationLevel);
+    Tx begin(RollbackListener listener, int timeoutMillis,
+             int ownerId, IsolationLevel isolationLevel);
 
     /**
      * Commit all transactions that are in the committed state, and
      * rollback all open transactions.
      */
-    public abstract void endLeftoverTransactions();
+    void endLeftoverTransactions();
 
-    public abstract ArrayList<InDoubtTransaction> getInDoubtTransactions();
+    ArrayList<InDoubtTransaction> getInDoubtTransactions();
 
     /**
      * Prepare a transaction.
@@ -108,7 +99,7 @@ public abstract class Storage {
      * @param session the session
      * @param transactionName the transaction name (may be null)
      */
-    public abstract void prepareCommit(SessionLocal session, String transactionName);
+    void prepareCommit(SessionLocal session, String transactionName);
 
     /**
      * Get MVTable by table name.
@@ -116,73 +107,59 @@ public abstract class Storage {
      * @param tableName table name
      * @return MVTable
      */
-    public MVTable getTable(String tableName) {
-        return tableMap.get(tableName);
-    }
+    MVTable getTable(String tableName);
 
     /**
      * Remove all temporary maps.
      *
      * @param objectIds the ids of the objects to keep
      */
-    public void removeTemporaryMaps(BitSet objectIds) {
-        for (String mapName : getMapNames()) {
-            if (mapName.startsWith("temp.")) {
-                removeMap(mapName);
-            } else if (mapName.startsWith("table.") || mapName.startsWith("index.")) {
-                int start = mapName.indexOf('.') + 1;
-                int id = StringUtils.parseUInt31(mapName, start, mapName.length());
-                if (!objectIds.get(id)) {
-                    removeMap(mapName);
-                }
-            }
-        }
-    }
+    void removeTemporaryMaps(BitSet objectIds);
 
     /**
      * Store all pending changes.
      */
-    public abstract void flush();
+    void flush();
 
     /**
      * Force the changes to disk.
      */
-    public abstract void sync();
+    void sync();
 
-    public abstract void backup(ZipOutputStream out) throws IOException;
+    void backup(ZipOutputStream out) throws IOException;
 
     /**
      * Start collecting statistics.
      */
-    public abstract void statisticsStart();
+    void statisticsStart();
 
      /**
      * Stop collecting statistics.
      *
      * @return the statistics
      */
-    public abstract Map<String, Integer> statisticsEnd();
+     Map<String, Integer> statisticsEnd();
 
-    public abstract void populateInfo(BiConsumer<String, String> consumer);
+    void populateInfo(BiConsumer<String, String> consumer);
 
-    public abstract Throwable getPanicException();
+    Throwable getPanicException();
 
-    public abstract long getFileReadCount();
+    long getFileReadCount();
 
-    public abstract long getFileWriteCount();
+    long getFileWriteCount();
 
-    public abstract long getFileSize();
+    long getFileSize();
 
-    public abstract int getCacheSize();
+    int getCacheSize();
 
-    public abstract int getCacheSizeUsed();
+    int getCacheSizeUsed();
 
     /**
      * Get the auto-commit delay.
      *
      * @return the delay in milliseconds, or 0 if auto-commit is disabled.
      */
-    public abstract int getAutoCommitDelay();
+    int getAutoCommitDelay();
 
     /**
      * Set the maximum delay in milliseconds to auto-commit changes.
@@ -195,9 +172,9 @@ public abstract class Storage {
      *
      * @param millis the maximum delay
      */
-    public abstract void setAutoCommitDelay(int millis);
+    void setAutoCommitDelay(int millis);
 
-    public abstract int getRetentionTime();
+    int getRetentionTime();
 
     /**
      * How long to retain old, persisted chunks, in milliseconds. Chunks that
@@ -220,17 +197,13 @@ public abstract class Storage {
      * @param ms how many milliseconds to retain old chunks (0 to overwrite them
      *            as early as possible)
      */
-    public abstract void setRetentionTime(int ms);
+    void setRetentionTime(int ms);
 
     /**
      * Set the maximum memory to be used by the cache.
      *
      * @param kb the maximum size in KB
      */
-    public abstract void setCacheSize(int kb);
-
-    protected abstract Set<String> getMapNames();
-
-    protected abstract void removeMap(String name);
+    void setCacheSize(int kb);
 
 }

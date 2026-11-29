@@ -28,7 +28,7 @@ import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.storage.RollbackListener;
-import org.h2.storage.TransactionStorage;
+import org.h2.storage.TxStore;
 import org.h2.util.StringUtils;
 import org.h2.util.Utils;
 import org.h2.value.VersionedValue;
@@ -39,8 +39,8 @@ import static org.h2.value.VersionedValue.NO_OPERATION_ID;
 /**
  * A store that supports concurrent MVCC read-committed transactions.
  */
-public class TransactionStore extends TransactionStorage implements AutoCloseable
-{
+public class TransactionStore implements TxStore {
+
     private static final int OPEN = 0;
     private static final int INITIALIZING = 1;
     private static final int READY = 2;
@@ -111,7 +111,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
      * VolatileReferenceArray would do the job here, but there is no such thing in Java yet
      */
     private final AtomicReferenceArray<Transaction> transactions =
-                                                        new AtomicReferenceArray<>(MAX_OPEN_TRANSACTIONS + 1);
+            new AtomicReferenceArray<>(MAX_OPEN_TRANSACTIONS + 1);
 
     private static final String TYPE_REGISTRY_NAME = "_";
 
@@ -181,9 +181,9 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
 
     private static MVMap<String, DataType<?>> openTypeRegistry(MVStore store, MetaType<?> metaDataType) {
         MVMap.Builder<String, DataType<?>> typeRegistryBuilder =
-                                    new MVMap.Builder<String, DataType<?>>()
-                                                .keyType(StringDataType.INSTANCE)
-                                                .valueType(metaDataType);
+                new MVMap.Builder<String, DataType<?>>()
+                        .keyType(StringDataType.INSTANCE)
+                        .valueType(metaDataType);
         return store.openMap(TYPE_REGISTRY_NAME, typeRegistryBuilder);
     }
 
@@ -254,7 +254,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
                                         logId = lastUndoKey == null ? 0 : getLogId(lastUndoKey) + 1;
                                     }
                                     Transaction transaction = new Transaction(null, transactionId, commitOrder,
-                                                                                status, name, logId, 1, 0, null, null);
+                                            status, name, logId, 1, 0, null, null);
                                     leftoverTransactions.add(transaction);
                                     continue;
                                 } catch (Throwable ignore) {
@@ -472,7 +472,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
      * @return the transaction
      */
     public Transaction begin(RollbackListener listener, int timeoutMillis, int ownerId,
-            IsolationLevel isolationLevel) {
+                             IsolationLevel isolationLevel) {
         return registerTransaction(0, Transaction.STATUS_OPEN, null, 0,
                 timeoutMillis, ownerId, isolationLevel, listener);
     }
@@ -548,7 +548,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
             throw DataUtils.newMVStoreException(
                     DataUtils.ERROR_TOO_MANY_OPEN_TRANSACTIONS,
                     "An old transaction with the same id " +
-                    "is still open: {0}",
+                            "is still open: {0}",
                     transactionId);
         }
         undoLog.append(undoKey, record);
@@ -665,7 +665,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
     @Override
     public <K,V> MVMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
         return store.openMap(name, new TxMapBuilder<K, V>(typeRegistry, dataType)
-                                            .keyType(keyType).valueType(valueType));
+                .keyType(keyType).valueType(valueType));
     }
 
     /**
@@ -846,7 +846,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
      * @return the changes
      */
     Iterator<Change> getChanges(final Transaction t, final long maxLogId,
-            final long toLogId) {
+                                final long toLogId) {
 
         final MVMap<Long,Record<?,?>> undoLog = undoLogs[t.getId()];
         return new Iterator<>() {
@@ -929,10 +929,7 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
         }
     }
 
-    private static final RollbackListener ROLLBACK_LISTENER_NONE = (
-            map, key,
-            existingValue, restoredValue
-    ) -> {};
+    private static final RollbackListener ROLLBACK_LISTENER_NONE = (map, key, existingValue, restoredValue) -> {};
 
     private static final class TxMapBuilder<K,V> extends MVMap.Builder<K,V> {
 
@@ -1049,4 +1046,5 @@ public class TransactionStore extends TransactionStorage implements AutoCloseabl
             }
         }
     }
+
 }

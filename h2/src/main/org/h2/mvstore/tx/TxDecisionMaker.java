@@ -40,7 +40,7 @@ class TxDecisionMaker<K,V> extends MVMap.DecisionMaker<VersionedValue<V>> {
     /**
      * Transaction we are operating within
      */
-    private final Transaction    transaction;
+    private final Transaction transaction;
 
     /**
      * Id for the undo log entry created for this modification
@@ -53,7 +53,7 @@ class TxDecisionMaker<K,V> extends MVMap.DecisionMaker<VersionedValue<V>> {
      */
     private       long           lastOperationId;
 
-    private       Transaction    blockingTransaction;
+    private Transaction blockingTransaction;
     private       MVMap.Decision decision;
     private       V              lastValue;
 

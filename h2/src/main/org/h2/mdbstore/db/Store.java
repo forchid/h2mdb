@@ -17,19 +17,18 @@ import org.h2.mvstore.db.ValueDataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.storage.RollbackListener;
 import org.h2.storage.Storage;
-import org.h2.storage.Transaction;
-import org.h2.storage.TransactionStorage;
+import org.h2.storage.Tx;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
-public class Store extends Storage {
+public class Store implements Storage {
 
     private final String fileName;
 
@@ -80,12 +79,12 @@ public class Store extends Storage {
 
     @Override
     public void removeTable(MVTable table) {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public boolean isReadOnly() {
-        return false;
+        return this.mdbStore.isReadOnly();
     }
 
     @Override
@@ -104,59 +103,69 @@ public class Store extends Storage {
     }
 
     @Override
-    public Transaction begin(RollbackListener listener, int timeoutMillis, int ownerId,
-                             IsolationLevel isolationLevel) {
-        return null;
+    public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
+                    IsolationLevel isolationLevel) {
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void endLeftoverTransactions() {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public ArrayList<InDoubtTransaction> getInDoubtTransactions() {
-        return null;
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
+        throw new UnsupportedOperationException();
+    }
 
+    @Override
+    public MVTable getTable(String tableName) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void removeTemporaryMaps(BitSet objectIds) {
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void flush() {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void sync() {
-
+        this.mdbStore.sync();
     }
 
     @Override
     public void backup(ZipOutputStream out) throws IOException {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void statisticsStart() {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public Map<String, Integer> statisticsEnd() {
-        return Map.of();
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void populateInfo(BiConsumer<String, String> consumer) {
-
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public Throwable getPanicException() {
-        return null;
+        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -206,16 +215,6 @@ public class Store extends Storage {
 
     @Override
     public void setCacheSize(int kb) {
-
-    }
-
-    @Override
-    protected Set<String> getMapNames() {
-        return Set.of();
-    }
-
-    @Override
-    protected void removeMap(String name) {
 
     }
 
