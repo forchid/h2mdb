@@ -460,17 +460,17 @@ public final class Store implements StorageEngine {
 
     @Override
     public int getCacheSize() {
-        return this.mvStore.getFileStore().getCacheSize();
+        return this.mvStore.getCacheSize();
     }
 
     @Override
     public int getCacheSizeUsed() {
-        return this.mvStore.getFileStore().getCacheSizeUsed();
+        return this.mvStore.getCacheSizeUsed();
     }
 
     @Override
     public int getAutoCommitDelay() {
-        return this.mvStore.getFileStore().getAutoCommitDelay();
+        return this.mvStore.getAutoCommitDelay();
     }
 
     @Override

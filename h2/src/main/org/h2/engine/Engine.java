@@ -74,6 +74,10 @@ public final class Engine {
                             if (FileUtils.exists(fileName)) {
                                 throw DbException.getFileVersionError(fileName);
                             }
+                            fileName = name + Constants.SUFFIX_MDB_FILE;
+                            if (!FileUtils.exists(fileName)) {
+                                throwNotFound(ifExists, forbidCreation, name);
+                            }
                             fileName = null;
                         }
                     } else {

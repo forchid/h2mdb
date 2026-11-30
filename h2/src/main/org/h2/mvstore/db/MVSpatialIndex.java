@@ -103,7 +103,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
         MVRTreeMap.Builder<VersionedValue<Value>> mapBuilder =
                 new MVRTreeMap.Builder<VersionedValue<Value>>().
                 valueType(valueType);
-        spatialMap = db.getStore().getMvStore().openMap(mapName, mapBuilder);
+        spatialMap = ((Store)db.getStore()).getMvStore().openMap(mapName, mapBuilder);
         Transaction t = mvTable.getTransactionBegin();
         dataMap = t.openMapX(spatialMap);
         dataMap.map.setVolatile(!table.isPersistData() || !indexType.isPersistent());

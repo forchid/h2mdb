@@ -39,16 +39,14 @@ import org.h2.jdbc.meta.DatabaseMetaLocal;
 import org.h2.message.DbException;
 import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
-import org.h2.mvstore.MVMap;
 import org.h2.mvstore.db.MVIndex;
 import org.h2.mvstore.db.MVTable;
-import org.h2.mvstore.db.Store;
 import org.h2.mvstore.tx.Transaction;
-import org.h2.mvstore.tx.TransactionStore;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
 import org.h2.storage.RollbackListener;
+import org.h2.storage.StorageEngine;
 import org.h2.storage.StoreMap;
 import org.h2.store.DataHandler;
 import org.h2.store.InDoubtTransaction;
@@ -1633,13 +1631,13 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public Transaction getTransaction() {
         if (transaction == null) {
-            Store store = getDatabase().getStore();
-            if (store.getMvStore().isClosed()) {
+            StorageEngine store = getDatabase().getStore();
+            if (store.isClosed()) {
                 Throwable backgroundException = getDatabase().getBackgroundException();
                 getDatabase().shutdownImmediately();
                 throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, backgroundException);
             }
-            transaction = store.getTransactionStore().begin(this, this.lockTimeout, id, isolationLevel);
+            transaction = (Transaction)store.begin(this, this.lockTimeout, id, isolationLevel);
             startStatement = -1;
         }
         return transaction;
@@ -1810,7 +1808,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                            VersionedValue<Object> restoredValue) {
         // Here we are relying on the fact that map which backs table's primary index
         // has the same name as the table itself
-        Store store = getDatabase().getStore();
+        StorageEngine store = getDatabase().getStore();
         MVTable table = store.getTable(map.getName());
         if (table != null) {
             Row oldRow = existingValue == null ? null : (Row) existingValue.getCurrentValue();

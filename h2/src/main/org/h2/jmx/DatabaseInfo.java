@@ -122,7 +122,7 @@ public class DatabaseInfo implements DatabaseInfoMBean {
     @Override
     public long getFileWriteCount() {
         if (database.isPersistent()) {
-            return database.getStore().getMvStore().getFileStore().getWriteCount();
+            return database.getStore().getFileWriteCount();
         }
         return 0;
     }
@@ -130,7 +130,7 @@ public class DatabaseInfo implements DatabaseInfoMBean {
     @Override
     public long getFileReadCount() {
         if (database.isPersistent()) {
-            return database.getStore().getMvStore().getFileStore().getReadCount();
+            return database.getStore().getFileReadCount();
         }
         return 0;
     }
@@ -139,7 +139,7 @@ public class DatabaseInfo implements DatabaseInfoMBean {
     public long getFileSize() {
         long size = 0;
         if (database.isPersistent()) {
-            size = database.getStore().getMvStore().getFileStore().size();
+            size = database.getStore().getFileSize();
         }
         return size / 1024;
     }
@@ -147,7 +147,7 @@ public class DatabaseInfo implements DatabaseInfoMBean {
     @Override
     public int getCacheSizeMax() {
         if (database.isPersistent()) {
-            return database.getStore().getMvStore().getCacheSize() * 1024;
+            return database.getStore().getCacheSize() * 1024;
         }
         return 0;
     }
@@ -162,7 +162,7 @@ public class DatabaseInfo implements DatabaseInfoMBean {
     @Override
     public int getCacheSize() {
         if (database.isPersistent()) {
-            return database.getStore().getMvStore().getCacheSizeUsed() * 1024;
+            return database.getStore().getCacheSizeUsed() * 1024;
         }
         return 0;
     }

@@ -418,7 +418,7 @@ public class MVTable extends TableBase {
         long total = remaining;
         Cursor cursor = scan.find(session, null, null, false);
         long i = 0;
-        Store store = session.getDatabase().getStore();
+        Store store = ((Store)session.getDatabase().getStore());
 
         int bufferSize = (int) Math.min(total, database.getMaxMemoryRows() / 2);
         ArrayList<Row> buffer = new ArrayList<>(bufferSize);

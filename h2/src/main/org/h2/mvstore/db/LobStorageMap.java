@@ -109,7 +109,7 @@ public final class LobStorageMap implements LobStorageInterface
 
     public LobStorageMap(Database database) {
         this.database = database;
-        Store s = database.getStore();
+        Store s = (Store)database.getStore();
         TransactionStore txStore = s.getTransactionStore();
         mvStore = s.getMvStore();
         if (mvStore.isVersioningRequired()) {
