@@ -14,7 +14,6 @@ import org.lmdbjava.*;
 
 import java.nio.ByteBuffer;
 import java.util.*;
-import java.util.concurrent.ConcurrentMap;
 
 /**
  * A stored transaction map.
