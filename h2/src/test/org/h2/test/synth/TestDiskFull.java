@@ -79,6 +79,9 @@ public class TestDiskFull extends TestDb {
             conn = null;
             return fs.getDiskFullCount() > 0;
         } catch (SQLException e) {
+            if (e.getErrorCode() == ErrorCode.GENERAL_ERROR_1) {
+                assertEquals(-1, fs.getDiskFullCount());
+            }
             if (e.getErrorCode() == ErrorCode.TABLE_OR_VIEW_ALREADY_EXISTS_1) {
                 throw e;
             }
