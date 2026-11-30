@@ -28,37 +28,6 @@ import org.h2.value.VersionedValue;
 public final class Transaction implements Tx {
 
     /**
-     * The status of a closed transaction (committed or rolled back).
-     */
-    public static final int STATUS_CLOSED = 0;
-
-    /**
-     * The status of an open transaction.
-     */
-    public static final int STATUS_OPEN = 1;
-
-    /**
-     * The status of a prepared transaction.
-     */
-    public static final int STATUS_PREPARED = 2;
-
-    /**
-     * The status of a transaction that has been logically committed or rather
-     * marked as committed, because it might be still listed among prepared,
-     * if it was prepared for commit. Undo log entries might still exist for it
-     * and not all the transaction changes within maps are re-written as committed yet.
-     * Nevertheless, those changes should be already viewed by other
-     * transactions as committed.
-     * This transaction's id can not be re-used until all of the above is completed
-     * and transaction is closed.
-     * A transactions can be observed in this state when the store was
-     * closed while the transaction was not closed yet.
-     * When opening a store, such transactions will automatically
-     * be processed and closed as committed.
-     */
-    public static final int STATUS_COMMITTED = 3;
-
-    /**
      * The status of a transaction that currently in a process of rolling back
      * to a savepoint.
      */
@@ -197,10 +166,12 @@ public final class Transaction implements Tx {
         return transactionId;
     }
 
+    @Override
     public long getSequenceNum() {
         return sequenceNum;
     }
 
+    @Override
     public int getStatus() {
         return getStatus(statusAndLogId.get());
     }
@@ -265,20 +236,24 @@ public final class Transaction implements Tx {
      *
      * @return true if there are changes to commit, false otherwise
      */
+    @Override
     public boolean hasChanges() {
         return hasChanges(statusAndLogId.get());
     }
 
+    @Override
     public void setName(String name) {
         checkNotClosed();
         this.name = name;
         store.storeTransaction(this);
     }
 
+    @Override
     public String getName() {
         return name;
     }
 
+    @Override
     public int getBlockerId() {
         Transaction blocker = this.blockingTransaction;
         return blocker == null ? 0 : blocker.ownerId;
@@ -289,6 +264,7 @@ public final class Transaction implements Tx {
      *
      * @return the savepoint id
      */
+    @Override
     public long setSavepoint() {
         return getLogId();
     }
@@ -298,6 +274,7 @@ public final class Transaction implements Tx {
      *
      * @return whether statement dependencies are currently set
      */
+    @Override
     public boolean hasStatementDependencies() {
         return !transactionMaps.isEmpty();
     }
@@ -307,6 +284,7 @@ public final class Transaction implements Tx {
      *
      * @return the isolation level of this transaction
      */
+    @Override
     public IsolationLevel getIsolationLevel() {
         return isolationLevel;
     }
@@ -320,6 +298,7 @@ public final class Transaction implements Tx {
      * Whether this transaction has isolation level READ_COMMITTED or below.
      * @return true if isolation level is READ_COMMITTED or READ_UNCOMMITTED
      */
+    @Override
     public boolean allowNonRepeatableRead() {
         return isolationLevel.allowNonRepeatableRead();
     }
@@ -370,6 +349,7 @@ public final class Transaction implements Tx {
     /**
      * Mark an exit from SQL statement execution within this transaction.
      */
+    @Override
     public void markStatementEnd() {
         if (allowNonRepeatableRead()) {
             releaseSnapshot();
@@ -488,6 +468,7 @@ public final class Transaction implements Tx {
      * Prepare the transaction. Afterward, the transaction can only be
      * committed or completely rolled back.
      */
+    @Override
     public void prepare() {
         setStatus(STATUS_PREPARED);
         store.storeTransaction(this);
@@ -496,6 +477,7 @@ public final class Transaction implements Tx {
     /**
      * Commit the transaction. Afterward, this transaction is closed.
      */
+    @Override
     public void commit() {
         assert !store.isTransactionClosed(transactionId);
         Throwable ex = null;
@@ -540,6 +522,7 @@ public final class Transaction implements Tx {
      *
      * @param savepointId the savepoint id
      */
+    @Override
     public void rollbackToSavepoint(long savepointId) {
         long lastState = setStatus(STATUS_ROLLING_BACK);
         long logId = getLogId(lastState);
@@ -565,6 +548,7 @@ public final class Transaction implements Tx {
     /**
      * Roll the transaction back. Afterward, this transaction is closed.
      */
+    @Override
     public void rollback() {
         markTransactionEnd();
         Throwable ex = null;
@@ -614,6 +598,7 @@ public final class Transaction implements Tx {
      *
      * @param timeoutMillis the new lock timeout in milliseconds
      */
+    @Override
     public void setTimeoutMillis(int timeoutMillis) {
         this.timeoutMillis = timeoutMillis > 0 ? timeoutMillis : store.timeoutMillis;
     }

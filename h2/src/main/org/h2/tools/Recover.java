@@ -42,7 +42,6 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.result.Row;
-import org.h2.storage.StorageMap;
 import org.h2.store.DataHandler;
 import org.h2.store.FileLister;
 import org.h2.store.FileStore;
@@ -422,7 +421,7 @@ public class Recover extends Tool implements DataHandler {
     }
 
     static void dumpMeta(PrintWriter writer, MVStore mv) {
-        StorageMap<String, String> meta = mv.getMetaMap();
+        MVMap<String, String> meta = mv.getMetaMap();
         for (Entry<String, String> e : meta.entrySet()) {
             writer.println("-- " + e.getKey() + " = " + e.getValue());
         }
@@ -444,9 +443,9 @@ public class Recover extends Tool implements DataHandler {
             return;
         }
         TransactionStore txStore = new TransactionStore(mv);
-        StorageMap<Long, byte[]> lobData = LobStorageMap.openLobDataMap(txStore);
+        MVMap<Long, byte[]> lobData = LobStorageMap.openLobDataMap(txStore);
         StreamStore streamStore = new StreamStore(lobData);
-        StorageMap<Long, LobStorageMap.BlobMeta> lobMap = LobStorageMap.openLobMap(txStore);
+        MVMap<Long, LobStorageMap.BlobMeta> lobMap = LobStorageMap.openLobMap(txStore);
         writer.println("-- LOB");
         writer.println("CREATE TABLE IF NOT EXISTS " +
                 "INFORMATION_SCHEMA.LOB_BLOCKS(" +

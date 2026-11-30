@@ -16,7 +16,7 @@ import org.h2.mvstore.db.MVTable;
 import org.h2.mvstore.db.ValueDataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.storage.RollbackListener;
-import org.h2.storage.Storage;
+import org.h2.storage.StorageEngine;
 import org.h2.storage.Tx;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
-public class Store implements Storage {
+public class Store implements StorageEngine {
 
     private final String fileName;
 
