@@ -48,6 +48,8 @@ import org.h2.mvstore.tx.TransactionStore;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.StoreMap;
 import org.h2.store.DataHandler;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.LobStorageFrontend;
@@ -74,7 +76,7 @@ import org.h2.value.lob.LobDataInMemory;
  * mode, this object resides on the server side and communicates with a
  * SessionRemote object on the client side.
  */
-public final class SessionLocal extends Session implements TransactionStore.RollbackListener, Comparator<Value> {
+public final class SessionLocal extends Session implements RollbackListener, Comparator<Value> {
 
     public enum State { INIT, RUNNING, BLOCKED, SLEEP, THROTTLED, SUSPENDED, CLOSED }
 
@@ -1658,7 +1660,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     public void startStatementWithinTransaction(Command command) {
         Transaction transaction = getTransaction();
         if (transaction != null) {
-            HashSet<MVMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
+            HashSet<StoreMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
             if (command != null) {
                 Set<DbObject> dependencies = command.getDependencies();
                 switch (transaction.getIsolationLevel()) {
@@ -1703,7 +1705,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void addTableToDependencies(MVTable table, HashSet<MVMap<Object,VersionedValue<Object>>> maps) {
+    private static void addTableToDependencies(MVTable table, HashSet<StoreMap<Object,VersionedValue<Object>>> maps) {
         for (Index index : table.getIndexes()) {
             if (index instanceof MVIndex) {
                 maps.add(((MVIndex) index).getMVMap());
@@ -1711,7 +1713,7 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
         }
     }
 
-    private static void addTableToDependencies(MVTable table, HashSet<MVMap<Object,VersionedValue<Object>>> maps,
+    private static void addTableToDependencies(MVTable table, HashSet<StoreMap<Object,VersionedValue<Object>>> maps,
             HashSet<MVTable> processed) {
         if (processed.add(table)) {
             addTableToDependencies(table, maps);
@@ -1803,9 +1805,9 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     }
 
     @Override
-    public void onRollback(MVMap<Object, VersionedValue<Object>> map, Object key,
-                            VersionedValue<Object> existingValue,
-                            VersionedValue<Object> restoredValue) {
+    public void onRollback(StoreMap<Object, VersionedValue<Object>> map, Object key,
+                           VersionedValue<Object> existingValue,
+                           VersionedValue<Object> restoredValue) {
         // Here we are relying on the fact that map which backs table's primary index
         // has the same name as the table itself
         Store store = getDatabase().getStore();

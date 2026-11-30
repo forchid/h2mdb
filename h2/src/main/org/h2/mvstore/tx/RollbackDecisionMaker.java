@@ -6,6 +6,8 @@
 package org.h2.mvstore.tx;
 
 import org.h2.mvstore.MVMap;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.StoreMap;
 import org.h2.value.VersionedValue;
 
 import static org.h2.value.VersionedValue.NO_OPERATION_ID;
@@ -19,11 +21,11 @@ final class RollbackDecisionMaker extends MVMap.DecisionMaker<Record<?,?>> {
     private final TransactionStore store;
     private final long transactionId;
     private final long toLogId;
-    private final TransactionStore.RollbackListener listener;
+    private final RollbackListener listener;
     private MVMap.Decision decision;
 
     RollbackDecisionMaker(TransactionStore store, long transactionId, long toLogId,
-                            TransactionStore.RollbackListener listener) {
+                          RollbackListener listener) {
         this.store = store;
         this.transactionId = transactionId;
         this.toLogId = toLogId;
@@ -51,7 +53,8 @@ final class RollbackDecisionMaker extends MVMap.DecisionMaker<Record<?,?>> {
                     Object key = existingValue.key;
                     VersionedValue<Object> previousValue = map.operate(key, valueToRestore,
                             MVMap.DecisionMaker.defaultDecision());
-                    listener.onRollback(map, key, previousValue, valueToRestore);
+                    listener.onRollback((StoreMap<Object, VersionedValue<Object>>)map,
+                            key, previousValue, valueToRestore);
                 }
             }
             decision = MVMap.Decision.REMOVE;

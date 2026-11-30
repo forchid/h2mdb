@@ -5,17 +5,21 @@
  */
 package org.h2.mvstore.db;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
+import java.util.zip.ZipOutputStream;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
 import org.h2.engine.Constants;
 import org.h2.engine.Database;
+import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
@@ -26,6 +30,9 @@ import org.h2.mvstore.MVStoreTool;
 import org.h2.mvstore.tx.Transaction;
 import org.h2.mvstore.tx.TransactionStore;
 import org.h2.mvstore.type.MetaType;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.StorageEngine;
+import org.h2.storage.Tx;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.HasSQL;
@@ -38,7 +45,7 @@ import org.h2.value.Value;
 /**
  * A store with open tables.
  */
-public final class Store {
+public final class Store implements StorageEngine {
 
     /**
      * Convert password from byte[] to char[].
@@ -198,6 +205,12 @@ public final class Store {
         return mvStore;
     }
 
+    @Override
+    public void init(RollbackListener listener) {
+        this.transactionStore.init(listener);
+    }
+
+    @Override
     public TransactionStore getTransactionStore() {
         return transactionStore;
     }
@@ -208,6 +221,7 @@ public final class Store {
      * @param tableName table name
      * @return MVTable
      */
+    @Override
     public MVTable getTable(String tableName) {
         return tableMap.get(tableName);
     }
@@ -218,6 +232,7 @@ public final class Store {
      * @param data CreateTableData
      * @return table created
      */
+    @Override
     public MVTable createTable(CreateTableData data) {
         try {
             MVTable table = new MVTable(data, this);
@@ -233,6 +248,7 @@ public final class Store {
      *
      * @param table the table
      */
+    @Override
     public void removeTable(MVTable table) {
         try {
             tableMap.remove(table.getMapName());
@@ -241,9 +257,20 @@ public final class Store {
         }
     }
 
+    @Override
+    public boolean isReadOnly() {
+        return this.mvStore.isReadOnly();
+    }
+
+    @Override
+    public boolean isClosed() {
+        return this.mvStore.isClosed();
+    }
+
     /**
      * Store all pending changes.
      */
+    @Override
     public void flush() {
         if (mvStore.isPersistent() && !mvStore.isReadOnly()) {
             mvStore.commit();
@@ -253,6 +280,7 @@ public final class Store {
     /**
      * Close the store, without persisting changes.
      */
+    @Override
     public void closeImmediately() {
         try {
             transactionStore.closeImmediately();
@@ -261,11 +289,23 @@ public final class Store {
         }
     }
 
+    @Override
+    public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
+                    IsolationLevel isolationLevel) {
+        return this.transactionStore.begin(listener, timeoutMillis, ownerId, isolationLevel);
+    }
+
+    @Override
+    public void endLeftoverTransactions() {
+        this.transactionStore.endLeftoverTransactions();
+    }
+
     /**
      * Remove all temporary maps.
      *
      * @param objectIds the ids of the objects to keep
      */
+    @Override
     public void removeTemporaryMaps(BitSet objectIds) {
         for (String mapName : mvStore.getMapNames()) {
             if (mapName.startsWith("temp.")) {
@@ -294,6 +334,7 @@ public final class Store {
      * @param session the session
      * @param transactionName the transaction name (may be null)
      */
+    @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
         Transaction t = session.getTransaction();
         t.setName(transactionName);
@@ -301,6 +342,7 @@ public final class Store {
         mvStore.commit();
     }
 
+    @Override
     public ArrayList<InDoubtTransaction> getInDoubtTransactions() {
         List<Transaction> list = transactionStore.getOpenTransactions();
         ArrayList<InDoubtTransaction> result = Utils.newSmallArrayList();
@@ -317,6 +359,7 @@ public final class Store {
      *
      * @param kb the maximum size in KB
      */
+    @Override
     public void setCacheSize(int kb) {
         mvStore.setCacheSize(kb);
     }
@@ -324,9 +367,15 @@ public final class Store {
     /**
      * Force the changes to disk.
      */
+    @Override
     public void sync() {
         flush();
         mvStore.sync();
+    }
+
+    @Override
+    public void backup(ZipOutputStream out) throws IOException {
+        this.mvStore.getFileStore().backup(out);
     }
 
     /**
@@ -349,6 +398,7 @@ public final class Store {
      *                              housekeeping activity, 0 means none,
      *                              -1 means unlimited time (i.e.full compaction)
      */
+    @Override
     public void close(int allowedCompactionTime) {
         try {
             transactionStore.close();
@@ -363,6 +413,7 @@ public final class Store {
     /**
      * Start collecting statistics.
      */
+    @Override
     public void statisticsStart() {
         FileStore<?> fs = mvStore.getFileStore();
         statisticsStart = fs == null ? 0 : fs.getReadCount();
@@ -373,12 +424,68 @@ public final class Store {
      *
      * @return the statistics
      */
+    @Override
     public Map<String, Integer> statisticsEnd() {
         HashMap<String, Integer> map = new HashMap<>();
         FileStore<?> fs = mvStore.getFileStore();
         int reads = fs == null ? 0 : (int) (fs.getReadCount() - statisticsStart);
         map.put("reads", reads);
         return map;
+    }
+
+    @Override
+    public void populateInfo(BiConsumer<String, String> consumer) {
+        this.mvStore.populateInfo(consumer);
+    }
+
+    @Override
+    public Throwable getPanicException() {
+        return this.mvStore.getPanicException();
+    }
+
+    @Override
+    public long getFileReadCount() {
+        return this.mvStore.getFileStore().getReadCount();
+    }
+
+    @Override
+    public long getFileWriteCount() {
+        return this.mvStore.getFileStore().getWriteCount();
+    }
+
+    @Override
+    public long getFileSize() {
+        return this.mvStore.getFileStore().size();
+    }
+
+    @Override
+    public int getCacheSize() {
+        return this.mvStore.getFileStore().getCacheSize();
+    }
+
+    @Override
+    public int getCacheSizeUsed() {
+        return this.mvStore.getFileStore().getCacheSizeUsed();
+    }
+
+    @Override
+    public int getAutoCommitDelay() {
+        return this.mvStore.getFileStore().getAutoCommitDelay();
+    }
+
+    @Override
+    public void setAutoCommitDelay(int millis) {
+        this.mvStore.setAutoCommitDelay(millis);
+    }
+
+    @Override
+    public int getRetentionTime() {
+        return this.mvStore.getRetentionTime();
+    }
+
+    @Override
+    public void setRetentionTime(int ms) {
+        this.mvStore.setRetentionTime(ms);
     }
 
 }

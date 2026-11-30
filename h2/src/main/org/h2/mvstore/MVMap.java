@@ -15,12 +15,12 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.ObjectDataType;
+import org.h2.storage.StoreMap;
 import org.h2.util.MemoryEstimator;
 
 /**
@@ -32,7 +32,7 @@ import org.h2.util.MemoryEstimator;
  * @param <K> the key class
  * @param <V> the value class
  */
-public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V> {
+public class MVMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     /**
      * The store.
@@ -154,6 +154,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the first key, or null
      */
+    @Override
     public final K firstKey() {
         return getFirstLast(true);
     }
@@ -163,6 +164,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the last key, or null
      */
+    @Override
     public final K lastKey() {
         return getFirstLast(false);
     }
@@ -212,6 +214,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the key list
      */
+    @Override
     public final List<K> keyList() {
         return new AbstractList<>() {
 
@@ -322,6 +325,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      * @param key the key
      * @return the result
      */
+    @Override
     public final K ceilingKey(K key) {
         return getMinMax(key, false, false);
     }
@@ -664,6 +668,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      * @param from the first key to return
      * @return the iterator
      */
+    @Override
     public final Iterator<K> keyIterator(K from) {
         return cursor(from, null, false);
     }
@@ -796,6 +801,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the name
      */
+    @Override
     public final String getName() {
         return store.getMapName(id);
     }
@@ -983,6 +989,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      *
      * @return the number of entries
      */
+    @Override
     public final long sizeAsLong() {
         return getRoot().getTotalCount();
     }
@@ -1361,6 +1368,7 @@ public class MVMap<K, V> extends AbstractMap<K, V> implements ConcurrentMap<K, V
      * @param key should be higher in map's order than any existing key
      * @param value to be appended
      */
+    @Override
     public void append(K key, V value) {
         if (singleWriter) {
             beforeWrite();

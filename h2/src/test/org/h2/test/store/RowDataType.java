@@ -19,7 +19,7 @@ public class RowDataType extends BasicDataType<Object[]> {
     private final DataType<Object>[] types;
 
     @SuppressWarnings("unchecked")
-    RowDataType(DataType[] types) {
+    public RowDataType(DataType[] types) {
         this.types = types;
     }
 

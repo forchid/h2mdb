@@ -27,6 +27,8 @@ import org.h2.mvstore.type.LongDataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.TxEngine;
 import org.h2.util.StringUtils;
 import org.h2.util.Utils;
 import org.h2.value.VersionedValue;
@@ -37,8 +39,8 @@ import static org.h2.value.VersionedValue.NO_OPERATION_ID;
 /**
  * A store that supports concurrent MVCC read-committed transactions.
  */
-public class TransactionStore implements AutoCloseable
-{
+public class TransactionStore implements TxEngine {
+
     private static final int OPEN = 0;
     private static final int INITIALIZING = 1;
     private static final int READY = 2;
@@ -334,6 +336,7 @@ public class TransactionStore implements AutoCloseable
      * @param name the map name
      * @return true if it exists
      */
+    @Override
     public boolean hasMap(String name) {
         return store.hasMap(name);
     }
@@ -470,9 +473,8 @@ public class TransactionStore implements AutoCloseable
      */
     public Transaction begin(RollbackListener listener, int timeoutMillis, int ownerId,
             IsolationLevel isolationLevel) {
-        Transaction transaction = registerTransaction(0, Transaction.STATUS_OPEN, null, 0,
+        return registerTransaction(0, Transaction.STATUS_OPEN, null, 0,
                 timeoutMillis, ownerId, isolationLevel, listener);
-        return transaction;
     }
 
     private Transaction registerTransaction(int txId, int status, String name, long logId,
@@ -660,7 +662,8 @@ public class TransactionStore implements AutoCloseable
      * @param valueType the value type
      * @return the map
      */
-    public <K,V> MVMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
+    @Override
+    public <K, V> MVMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
         return store.openMap(name, new TxMapBuilder<K, V>(typeRegistry, dataType)
                                             .keyType(keyType).valueType(valueType));
     }
@@ -926,27 +929,6 @@ public class TransactionStore implements AutoCloseable
         }
     }
 
-    /**
-     * This listener can be registered with the transaction to be notified of
-     * every compensating change during transaction rollback.
-     * Normally this is not required, if no external resources were modified,
-     * because state of all transactional maps will be restored automatically.
-     * Only state of external resources, possibly modified by triggers
-     * need to be restored.
-     */
-    public interface RollbackListener {
-
-        /**
-         * Notified of a single map change (add/update/remove)
-         * @param map modified
-         * @param key of the modified entry
-         * @param existingValue value in the map (null if delete is rolled back)
-         * @param restoredValue value to be restored (null if add is rolled back)
-         */
-        void onRollback(MVMap<Object,VersionedValue<Object>> map, Object key,
-                        VersionedValue<Object> existingValue, VersionedValue<Object> restoredValue);
-    }
-
     private static final RollbackListener ROLLBACK_LISTENER_NONE = (map, key, existingValue, restoredValue) -> {};
 
     private static final class TxMapBuilder<K,V> extends MVMap.Builder<K,V> {
@@ -1024,9 +1006,8 @@ public class TransactionStore implements AutoCloseable
         @SuppressWarnings("unchecked")
         protected MVMap<K,V> create(Map<String,Object> config) {
             if ("rtree".equals(config.get("type"))) {
-                MVMap<K, V> map = (MVMap<K, V>) new MVRTreeMap<>(config, (SpatialDataType) getKeyType(),
+                return (MVMap<K, V>) new MVRTreeMap<>(config, (SpatialDataType) getKeyType(),
                         getValueType());
-                return map;
             }
             return new TMVMap<>(config, getKeyType(), getValueType());
         }

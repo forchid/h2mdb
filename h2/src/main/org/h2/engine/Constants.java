@@ -423,6 +423,11 @@ public class Constants {
     public static final String SUFFIX_MV_FILE = ".mv.db";
 
     /**
+     * The file name suffix of a LMDB file since h2mdb-2.5.252.
+     */
+    public static final String SUFFIX_MDB_FILE = ".mdb";
+
+    /**
      * The file name suffix of a new MVStore file, used when compacting a store.
      */
     public static final String SUFFIX_MV_STORE_NEW_FILE = ".newFile";
@@ -432,6 +437,12 @@ public class Constants {
      * store.
      */
     public static final String SUFFIX_MV_STORE_TEMP_FILE = ".tempFile";
+
+    /**
+     * The file name suffix of a temporary MDStore file, used when compacting a
+     * store.
+     */
+    public static final String SUFFIX_MDB_STORE_TEMP_FILE = ".tempMdb";
 
     /**
      * The file name suffix of temporary files.

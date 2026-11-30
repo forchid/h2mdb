@@ -17,12 +17,15 @@ import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.RootReference;
 import org.h2.mvstore.type.DataType;
+import org.h2.storage.RollbackListener;
+import org.h2.storage.StoreMap;
+import org.h2.storage.Tx;
 import org.h2.value.VersionedValue;
 
 /**
  * A transaction.
  */
-public final class Transaction {
+public final class Transaction implements Tx {
 
     /**
      * The status of a closed transaction (committed or rolled back).
@@ -90,7 +93,7 @@ public final class Transaction {
     /**
      * Listener for this transaction's rollback changes.
      */
-    final TransactionStore.RollbackListener listener;
+    final RollbackListener listener;
 
     /**
      * The transaction id.
@@ -178,7 +181,7 @@ public final class Transaction {
 
     Transaction(TransactionStore store, int transactionId, long sequenceNum, int status,
                 String name, long logId, int timeoutMillis, int ownerId,
-                IsolationLevel isolationLevel, TransactionStore.RollbackListener listener) {
+                IsolationLevel isolationLevel, RollbackListener listener) {
         this.store = store;
         this.transactionId = transactionId;
         this.sequenceNum = sequenceNum;
@@ -308,7 +311,8 @@ public final class Transaction {
         return isolationLevel;
     }
 
-    boolean isReadCommitted() {
+    @Override
+    public boolean isReadCommitted() {
         return isolationLevel == IsolationLevel.READ_COMMITTED;
     }
 
@@ -327,7 +331,8 @@ public final class Transaction {
      *            set of maps used by transaction or statement is about to be executed
      */
     @SuppressWarnings({"unchecked","rawtypes"})
-    public void markStatementStart(HashSet<MVMap<Object,VersionedValue<Object>>> maps) {
+    @Override
+    public void markStatementStart(HashSet<StoreMap<Object,VersionedValue<Object>>> maps) {
         markStatementEnd();
         if (txCounter == null && store.store.isVersioningRequired()) {
             txCounter = store.store.registerVersionUsage();
@@ -340,7 +345,8 @@ public final class Transaction {
             VersionedBitSet committingTransactions;
             do {
                 committingTransactions = store.committingTransactions.get();
-                for (MVMap<Object,VersionedValue<Object>> map : maps) {
+                for (StoreMap<Object,VersionedValue<Object>> m : maps) {
+                    MVMap<Object,VersionedValue<Object>> map = (MVMap<Object,VersionedValue<Object>>)m;
                     TransactionMap<?,?> txMap = openMapX(map);
                     txMap.setStatementSnapshot(new Snapshot(map.flushAndGetRoot(), committingTransactions.bits));
                 }
@@ -353,7 +359,8 @@ public final class Transaction {
             // and committingTransactions mask tells us which of seemingly uncommitted changes
             // should be considered as committed.
             // Subsequent processing uses this snapshot info only.
-            for (MVMap<Object,VersionedValue<Object>> map : maps) {
+            for (StoreMap<Object,VersionedValue<Object>> m : maps) {
+                MVMap<Object,VersionedValue<Object>> map = (MVMap<Object,VersionedValue<Object>>)m;
                 TransactionMap<?,?> txMap = openMapX(map);
                 txMap.promoteSnapshot();
             }
@@ -408,8 +415,7 @@ public final class Transaction {
         }
         int currentStatus = getStatus(currentState);
         checkOpen(currentStatus);
-        long undoKey = store.addUndoLogRecord(transactionId, logId, new Record<>(mapId, key, oldValue));
-        return undoKey;
+        return store.addUndoLogRecord(transactionId, logId, new Record<>(mapId, key, oldValue));
     }
 
     /**

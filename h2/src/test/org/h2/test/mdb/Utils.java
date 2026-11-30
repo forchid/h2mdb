@@ -1,0 +1,45 @@
+/*
+ * Copyright 2004-2026 H2 Group. Multiple-Licensed under the MPL 2.0,
+ * and the EPL 1.0 (https://h2database.com/html/license.html).
+ * Initial Developer: H2 Group
+ */
+
+package org.h2.test.mdb;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.function.Supplier;
+
+public final class Utils {
+
+    private static final ThreadFactory damonTf = r -> {
+        Thread t = new Thread(r, "h2mdb-tester");
+        t.setDaemon(true);
+        return t;
+    };
+    static final ExecutorService concExecutor = Executors.newFixedThreadPool(10, damonTf);
+    static final ExecutorService serlExecutor = Executors.newFixedThreadPool(1, damonTf);
+
+    private Utils() {
+        // NOOP
+    }
+
+    public static CompletableFuture<Void> concRunAsync(Runnable r) {
+        return CompletableFuture.runAsync(r, Utils.concExecutor);
+    }
+
+    public static <T> CompletableFuture<T> concSupplyAsync(Supplier<T> s) {
+        return CompletableFuture.supplyAsync(s, Utils.concExecutor);
+    }
+
+    public static CompletableFuture<Void> serlRunAsync(Runnable r) {
+        return CompletableFuture.runAsync(r, Utils.serlExecutor);
+    }
+
+    public static <T> CompletableFuture<T> serlSupplyAsync(Supplier<T> s) {
+        return CompletableFuture.supplyAsync(s, Utils.serlExecutor);
+    }
+
+}
