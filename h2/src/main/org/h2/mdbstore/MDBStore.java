@@ -15,6 +15,7 @@ import org.lmdbjava.*;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -57,7 +58,7 @@ public class MDBStore implements TxEngine {
     private static final String MAP_STATE_NAME = "*";
 
     // Txn states.
-    private static final ThreadLocal<Txn<byte[]>> localTxn = new ThreadLocal<>();
+    private static final ThreadLocal<Txn<?>> localTxn = new ThreadLocal<>();
     // Local maps includes txn dirty maps such as modified, volatile, deleting and
     // opening map, handled and cleared in commit() or rollback().
     private static final ThreadLocal<Map<String, MDBMap<?, ?>>> localMaps = withInitial(HashMap::new);
@@ -71,7 +72,8 @@ public class MDBStore implements TxEngine {
     private final File memFile;
     private FileChannel lockChan;
     private FileLock fileLock;
-    private final Env<byte[]> env;
+    private final Env<?> env;
+    private final Class<?> bufferClass;
     private final AtomicLong txnCounter = new AtomicLong(0);
     private final Semaphore writeSem = new Semaphore(1);
     private final Semaphore openMapSem = new Semaphore(1);
@@ -118,7 +120,8 @@ public class MDBStore implements TxEngine {
         this.lockTimeout = builder.lockTimeout;
         failed = true;
         try {
-            Env.Builder<byte[]> eb = Env.create(ByteArrayProxy.PROXY_BA)
+            this.bufferClass = getBufferClass(builder.bufferProxy);
+            Env.Builder<?> eb = Env.create(builder.bufferProxy)
                     .setMapSize(builder.mapSize)
                     .setMaxDbs(builder.maxDbs)
                     .setMaxReaders(builder.maxReaders);
@@ -195,6 +198,10 @@ public class MDBStore implements TxEngine {
         return openMap(MAP_STATE_NAME, builder, true);
     }
 
+    Class<?> getBufferClass() {
+        return this.bufferClass;
+    }
+
     public boolean isReadOnly() {
         return this.env.isReadOnly();
     }
@@ -233,8 +240,8 @@ public class MDBStore implements TxEngine {
      * @return the current thread bound txn if one existing,
      * otherwise a new txn.
      */
-    Txn<byte[]> currentTxn() {
-        Txn<byte[]> tx = localTxn.get();
+    Txn<?> currentTxn() {
+        Txn<?> tx = localTxn.get();
         if (tx == null) begin();
         return localTxn.get();
     }
@@ -347,7 +354,7 @@ public class MDBStore implements TxEngine {
      * @param readOnly the readonly flag
      */
     public void begin(boolean readOnly) {
-        Txn<byte[]> tx = localTxn.get();
+        Txn<?> tx = localTxn.get();
         if (tx != null) {
             commit();
             tx = null;
@@ -391,7 +398,7 @@ public class MDBStore implements TxEngine {
     }
 
     public void commit() {
-        Txn<byte[]> tx = localTxn.get();
+        Txn<?> tx = localTxn.get();
         if (tx == null) {
             return;
         }
@@ -437,7 +444,7 @@ public class MDBStore implements TxEngine {
     }
 
     public void rollback() {
-        Txn<byte[]> tx = localTxn.get();
+        Txn<?> tx = localTxn.get();
         if (tx == null) {
             return;
         }
@@ -562,83 +569,95 @@ public class MDBStore implements TxEngine {
 
         M map = (M)getMap(name);
         if (map == null) {
-            Map<String, Object> c = new HashMap<>();
-            c.put("name", name);
-            byte[] nbs = name.getBytes(StandardCharsets.UTF_8);
-
-            DataTypeWrapper<K> keyTypeWrapper = new DataTypeWrapper<>();
-            Comparator<byte[]> comparator = (a, b) -> {
-                DataType<K> keyType = keyTypeWrapper.dataType;
-                K ka = keyType.read(MDBMap.buffer(a));
-                K kb = keyType.read(MDBMap.buffer(b));
-                return keyType.compare(ka, kb);
-            };
-
-            Txn<byte[]> tx = currentTxn();
-            map = (M)getMap(name); // Check again: a thread might open one.
-            if (map == null) {
-                Semaphore sem = null;
-                try {
-                    if (localOpenSem.get() == null) {
-                        sem = this.openMapSem;
-                        long timeout = this.lockTimeout;
-                        if (timeout <= 0) {
-                            sem.acquire();
-                        } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
-                            throw new LockTimeoutException("Opening map timeout");
-                        }
-                    }
-                    // ok.
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new StoreInterruptedException("Opening map interrupted", e);
-                }
-
-                boolean failed = true, isShared = true;
-                try {
-                    map = (M)getMap(name); // Check again!
-                    if (map == null) {
-                        boolean nativeCb = true;
-                        Dbi<byte[]> dbi;
-                        if (tx.isReadOnly()) dbi = this.env.openDbi(tx, nbs, comparator, nativeCb);
-                        else dbi = this.env.openDbi(tx, nbs, comparator, nativeCb, DbiFlags.MDB_CREATE);
-                        c.put("dbi", dbi);
-                        map = builder.create(this, c);
-                        keyTypeWrapper.dataType = map.getKeyType();
-                        // Now caching the map in local, and put it into shared after tx commited or
-                        // remove it from local if tx rollback.
-                        localMaps.get().put(name, map);
-                        isShared = false;
-                    }
-                    failed = false;
-                } finally {
-                    if (failed || isShared) {
-                        if (sem != null) {
-                            sem.release();
-                            sem = null;
-                        }
-                    }
-                }
-
-                if (sem != null) {
-                    localOpenSem.set(sem);
-                }
-                if (!isShared && !internal) {
-                    Integer state = this.mapStates.get(name);
-                    if (state == null) {
-                        this.mapStates.put(name, map.getState());
-                    } else {
-                        // Note that even if a volatile map, no need to clear it
-                        // for cleared or rollback in last tx.
-                        map.setState(state);
-                    }
-                }
-            }
+            map = doOpenMap(name, builder, internal, this.env);
         }
         assert builder.getKeyType() == null
                 || map.getKeyType().getClass().equals(builder.getKeyType().getClass());
         assert builder.getValueType() == null
                 || map.getValueType().getClass().equals(builder.getValueType().getClass());
+        return map;
+    }
+
+    private <M extends MDBMap<K, V>, K, V, B> M doOpenMap(String name, MDBMap.MapBuilder<M, K, V> builder,
+                                                       boolean internal, Env<B> env) {
+        Map<String, Object> c = new HashMap<>();
+        c.put("name", name);
+        byte[] nbs = name.getBytes(StandardCharsets.UTF_8);
+
+        DataTypeWrapper<K> keyTypeWrapper = new DataTypeWrapper<>();
+        Comparator<B> comparator = (a, b) -> {
+            DataType<K> keyType = keyTypeWrapper.dataType;
+            K ka = keyType.read(MDBMap.buffer(a).slice());
+            K kb = keyType.read(MDBMap.buffer(b).slice());
+            return keyType.compare(ka, kb);
+        };
+
+        @SuppressWarnings("unchecked")
+        Txn<B> tx = (Txn<B>)currentTxn();
+        @SuppressWarnings("unchecked")
+        M map = (M)getMap(name); // Check again: a thread might open one.
+        if (map == null) {
+            Semaphore sem = null;
+            try {
+                if (localOpenSem.get() == null) {
+                    sem = this.openMapSem;
+                    long timeout = this.lockTimeout;
+                    if (timeout <= 0) {
+                        sem.acquire();
+                    } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
+                        throw new LockTimeoutException("Opening map timeout");
+                    }
+                }
+                // ok.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new StoreInterruptedException("Opening map interrupted", e);
+            }
+
+            boolean failed = true, isShared = true;
+            try {
+                @SuppressWarnings("unchecked")
+                M m = (M)getMap(name); // Check again!
+                if (m == null) {
+                    boolean nativeCb = true;
+                    Dbi<B> dbi;
+                    if (tx.isReadOnly()) dbi = env.openDbi(tx, nbs, comparator, nativeCb);
+                    else dbi = env.openDbi(tx, nbs, comparator, nativeCb, DbiFlags.MDB_CREATE);
+                    c.put("dbi", dbi);
+                    map = builder.create(this, c);
+                    keyTypeWrapper.dataType = map.getKeyType();
+                    // Now caching the map in local, and put it into shared after tx commited or
+                    // remove it from local if tx rollback.
+                    localMaps.get().put(name, map);
+                    isShared = false;
+                } else {
+                    map = m;
+                }
+                failed = false;
+            } finally {
+                if (failed || isShared) {
+                    if (sem != null) {
+                        sem.release();
+                        sem = null;
+                    }
+                }
+            }
+
+            if (sem != null) {
+                localOpenSem.set(sem);
+            }
+            if (!isShared && !internal) {
+                Integer state = this.mapStates.get(name);
+                if (state == null) {
+                    this.mapStates.put(name, map.getState());
+                } else {
+                    // Note that even if a volatile map, no need to clear it
+                    // for cleared or rollback in last tx.
+                    map.setState(state);
+                }
+            }
+        }
+
         return map;
     }
 
@@ -870,6 +889,16 @@ public class MDBStore implements TxEngine {
      */
     public static final class Builder {
 
+        static final BufferProxy<?> defaultBufferProxy;
+
+        static {
+            File tmpdir = new File(System.getProperty("java.io.tmpdir"));
+            if (!tmpdir.isDirectory() && !tmpdir.mkdirs()) {
+                throw new ExceptionInInitializerError("tmpdir not found: "+ tmpdir);
+            }
+            defaultBufferProxy = ByteArrayProxy.PROXY_BA;
+        }
+
         String fileName;
         boolean readOnly;
         long mapSize = 64L << 30;
@@ -880,6 +909,7 @@ public class MDBStore implements TxEngine {
         MetaType<?> metaDataType;
         DataType<?> dataType;
         int lockTimeout;
+        BufferProxy<?> bufferProxy = defaultBufferProxy;
 
         /**
          * Creates new instance of MDBStore.Builder.
@@ -991,11 +1021,46 @@ public class MDBStore implements TxEngine {
             return this;
         }
 
+        /**
+         * Using the {@link BufferProxy} buffer proxy for building the {@link MDBStore}.
+         * The default is the buffer proxy {@link ByteArrayProxy}.
+         *
+         * @param bufferProxy the buffer proxy, currently only supports {@link ByteArrayProxy#PROXY_BA},
+         * {@link ByteBufferProxy#PROXY_OPTIMAL} or {@link ByteBufferProxy#PROXY_SAFE}.
+         *
+         * @param <T> the buffer type
+         *
+         * @return the builder
+         * @throws java.lang.IllegalArgumentException if the bufferProxy doesn't meet the requirements
+         * specified above.
+         */
+        public <T> Builder bufferProxy(BufferProxy<T> bufferProxy) {
+            if ((bufferProxy instanceof ByteArrayProxy)
+                    || (bufferProxy == ByteBufferProxy.PROXY_OPTIMAL)
+                    || (bufferProxy == ByteBufferProxy.PROXY_SAFE)) {
+                this.bufferProxy = bufferProxy;
+                return this;
+            } else {
+                throw new IllegalArgumentException("bufferProxy");
+            }
+        }
+
         public Builder lockTimeout(int lockTimeout) {
             this.lockTimeout = lockTimeout;
             return this;
         }
 
+    }
+
+    static Class<?> getBufferClass(BufferProxy<?> bufferProxy) {
+        if (bufferProxy instanceof ByteArrayProxy) {
+            return byte[].class;
+        } else if ((bufferProxy == ByteBufferProxy.PROXY_OPTIMAL)
+                || (bufferProxy == ByteBufferProxy.PROXY_SAFE)) {
+            return ByteBuffer.class;
+        } else {
+            throw new IllegalArgumentException("bufferProxy");
+        }
     }
 
     public static class NotOpenException extends LmdbException {

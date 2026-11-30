@@ -16,39 +16,59 @@ import java.util.Iterator;
  * @param <K> the key type
  * @param <V> the value type
  */
-public class MDBCursor<K,V> implements Iterator<K>, AutoCloseable {
+public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
 
     private final MDBMap<K, V> map;
-    private final CursorIterable<byte[]> cursor;
-    private final Iterator<CursorIterable.KeyVal<byte[]>> base;
+    private final CursorIterable<?> cursor;
+    private final Iterator<?> iterator;
 
     private K lastKey;
     private V lastValue;
 
-    public MDBCursor(MDBMap<K, V> map, CursorIterable<byte[]> cursor) {
+    MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor) {
         this.map = map;
         this.cursor = cursor;
-        this.base = cursor.iterator();
+        this.iterator = cursor.iterator();
     }
 
     @Override
     public boolean hasNext() {
-        return this.base.hasNext();
+        boolean failed = true;
+        try {
+            boolean h = this.iterator.hasNext();
+            failed = false;
+            return h;
+        } finally {
+            if (failed) close();
+        }
     }
 
     @Override
     public K next() {
-        CursorIterable.KeyVal<byte[]> item = this.base.next();
-        ByteBuffer b = MDBMap.buffer(item.key());
-        this.lastKey = this.map.getKeyType().read(b);
-        b = MDBMap.buffer(item.val());
-        this.lastValue = this.map.getValueType().read(b);
-        return this.lastKey;
+        boolean failed = true;
+        try {
+            CursorIterable.KeyVal<?> item;
+            item = (CursorIterable.KeyVal<?>) this.iterator.next();
+            ByteBuffer b = MDBMap.buffer(item.key());
+            this.lastKey = this.map.getKeyType().read(b);
+            b = MDBMap.buffer(item.val());
+            this.lastValue = this.map.getValueType().read(b);
+            failed = false;
+            return this.lastKey;
+        } finally {
+            if (failed) close();
+        }
     }
 
     @Override
     public void remove() {
-        this.base.remove();
+        boolean failed = true;
+        try {
+            this.iterator.remove();
+            failed = false;
+        } finally {
+            if (failed) close();
+        }
     }
 
     /**

@@ -540,22 +540,19 @@ public class TestMDBStore extends TestBase {
         }
     }
 
-    private static void sleep(long ms) {
-        // on Windows, need to sleep in some cases,
-        // mainly because the milliseconds resolution of
-        // System.currentTimeMillis is 10 ms.
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            // ignore
-        }
-    }
-
     private void testCursor() {
         try (MDBStore s = MDBStore.open()) {
             MDBMap<Integer, Integer> map = s.openMap("test");
             for (int i = 0; i < 100; i += 2) {
                 map.put(i, 10 * i);
+            }
+
+            try (MDBCursor<Integer, Integer> c = map.cursor(0, 51)) {
+                for (int i = 0; i < 51; i += 2) {
+                    assertEquals(i, c.next().intValue());
+                    assertEquals((Integer) (10 * i), c.getValue());
+                }
+                assertFalse(c.hasNext());
             }
 
             try (MDBCursor<Integer, Integer> c = map.cursor(50)) {

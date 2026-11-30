@@ -35,7 +35,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * The store.
      */
     public final MDBStore store;
-    private final Dbi<byte[]> dbi;
+    private final Dbi<?> dbi;
 
     private final String name;
     private final DataType<K> keyType;
@@ -53,14 +53,13 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         this(source.store, source.keyType, source.valueType, source.name, source.dbi);
     }
 
-    @SuppressWarnings("unchecked")
     protected MDBMap(Map<String, Object> config, DataType<K> keyType, DataType<V> valueType) {
         this((MDBStore) config.get("store"), keyType, valueType, (String)config.get("name"),
-                (Dbi<byte[]>)config.get("dbi"));
+                (Dbi<?>)config.get("dbi"));
     }
 
     private MDBMap(MDBStore store, DataType<K> keyType, DataType<V> valueType, String name,
-                   Dbi<byte[]> dbi) {
+                   Dbi<?> dbi) {
         this.store = store;
         this.name = name;
         this.keyType = keyType;
@@ -86,36 +85,49 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         return valueType;
     }
 
-    static ByteBuffer buffer(byte[] bytes) {
-        return ByteBuffer.wrap(bytes);
+    static ByteBuffer buffer(Object bytesObj) {
+        if (bytesObj instanceof ByteBuffer) {
+            return ((ByteBuffer) bytesObj);
+        } else {
+            return ByteBuffer.wrap((byte[])bytesObj);
+        }
     }
 
-    K readKey(byte[] bytes) {
-        return this.keyType.read(buffer(bytes));
+    K readKey(Object bytesObj) {
+        return this.keyType.read(buffer(bytesObj));
     }
 
-    V readValue(byte[] bytes) {
-        return bytes == null? null: this.valueType.read(buffer(bytes));
+    V readValue(Object bytesObj) {
+        return bytesObj == null? null: this.valueType.read(buffer(bytesObj));
     }
 
-    byte[] writeKey(K key) {
+    <B> B writeKey(K key, Dbi<B> dbi) {
         WriteBuffer buffer = new WriteBuffer(64);
         buffer.clear();
         this.keyType.write(buffer, key);
         buffer.getBuffer().flip();
-        byte[] bytes = new byte[buffer.limit()];
-        buffer.get(bytes);
-        return bytes;
+        return serializeKv(buffer, dbi);
     }
 
-    byte[] writeValue(V value) {
+    <B> B writeValue(V value, Dbi<B> dbi) {
         WriteBuffer buffer = new WriteBuffer(8192);
         buffer.clear();
         this.valueType.write(buffer, value);
         buffer.getBuffer().flip();
-        byte[] bytes = new byte[buffer.limit()];
-        buffer.get(bytes);
-        return bytes;
+        return serializeKv(buffer, dbi);
+    }
+
+    @SuppressWarnings("unchecked")
+    <B> B serializeKv(WriteBuffer kvBuffer, Dbi<B> dbi) {
+        if (this.store.getBufferClass() == byte[].class) {
+            byte[] bytes = new byte[kvBuffer.limit()];
+            kvBuffer.get(bytes);
+            return (B)bytes;
+        } else {
+            ByteBuffer bb = ByteBuffer.allocateDirect(kvBuffer.limit());
+            bb.put(kvBuffer.getBuffer()).flip();
+            return (B)bb;
+        }
     }
 
     @Override
@@ -124,7 +136,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         return new AbstractSet<>() {
             @Override
             public Iterator<Entry<K, V>> iterator() {
-                Cursor<byte[]> cursor = MDBMap.this.dbi.openCursor(currentTxn());
+                Cursor<?> cursor = openCursor(MDBMap.this.dbi);
                 DataType<K> keyType = MDBMap.this.keyType;
                 DataType<V> valueType = MDBMap.this.valueType;
 
@@ -135,6 +147,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
                         boolean failed = true;
                         try {
                             boolean has = cursor.next();
+                            if (!has) cursor.close();
                             failed = false;
                             return has;
                         } finally {
@@ -175,6 +188,11 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         };
     }
 
+    private <B> Cursor<B> openCursor(Dbi<B> dbi) {
+        Txn<B> tx = currentTxn(dbi);
+        return dbi.openCursor(tx);
+    }
+
     @Override
     public String getName() {
         return this.name;
@@ -197,8 +215,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     public long sizeAsLong() {
         checkStoreNotClosed();
         long size = 0;
-        Txn<byte[]> tx = currentTxn();
-        try (Cursor<byte[]> cursor = this.dbi.openCursor(tx)) {
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
             while (cursor.next()) {
                 size++;
             }
@@ -224,7 +241,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public K firstKey() {
         checkStoreNotClosed();
-        try (Cursor<byte[]> cursor = this.dbi.openCursor(currentTxn())) {
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.first()) {
                 return readKey(cursor.key());
             } else {
@@ -236,7 +253,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public K lastKey() {
         checkStoreNotClosed();
-        try (Cursor<byte[]> cursor = this.dbi.openCursor(currentTxn())) {
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.last()) {
                 return readKey(cursor.key());
             } else {
@@ -323,8 +340,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         }
 
         checkStoreNotClosed();
-        Txn<byte[]> tx = currentTxn();
-        try (Cursor<byte[]> cursor = this.dbi.openCursor(tx)) {
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
             long i = 0L;
             while (cursor.next()) {
                 if (i++ == index) {
@@ -353,20 +369,21 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         }
 
         checkStoreNotClosed();
-        KeyRange<byte[]> r = KeyRange.atMost(writeKey(key));
-        Txn<byte[]> tx = currentTxn();
-        try (CursorIterable<byte[]> it = this.dbi.iterate(tx, r)) {
-            byte[] k = null;
-            for (CursorIterable.KeyVal<byte[]> kv: it) {
-                k = kv.key();
+        boolean f = containsKey(key);
+        try (CursorIterable<?> cursor = iterateAtMost(this.dbi, key)) {
+            for (CursorIterable.KeyVal<?> ignore : cursor) {
                 i++;
             }
-            if (k != null && this.keyType.compare(readKey(k), key) != 0) {
-                i = -i;
-            }
+            if (!f && i != -1) i = -i;
         }
 
         return i;
+    }
+
+    private <B> CursorIterable<B> iterateAtMost(Dbi<B> dbi, K key) {
+        KeyRange<B> r = KeyRange.atMost(writeKey(key, dbi));
+        Txn<B> tx = currentTxn(dbi);
+        return dbi.iterate(tx, r);
     }
 
     /**
@@ -376,12 +393,16 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the value, or null if not found
      * @throws ClassCastException if type of the specified key is not compatible with this map
      */
-    @SuppressWarnings("unchecked")
     @Override
     public V get(Object key) {
         checkStoreNotClosed();
-        byte[] value = this.dbi.get(currentTxn(), writeKey((K)key));
+        Object value = doGet(key, this.dbi);
         return value == null? null: this.valueType.read(buffer(value));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <B> B doGet(Object key, Dbi<B> dbi) {
+        return dbi.get(currentTxn(dbi), writeKey((K)key, dbi));
     }
 
     private void markDirty() {
@@ -398,10 +419,14 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public V put(K key, V value) {
         V old = get(key);
-        byte[] k = writeKey(key);
-        byte[] v = writeValue(value);
-        this.dbi.put(currentTxn(), k, v);
+        doPut(key, value, this.dbi);
         return old;
+    }
+
+    private <B> void doPut(K key, V value, Dbi<B> dbi) {
+        B k = writeKey(key, dbi);
+        B v = writeValue(value, dbi);
+        dbi.put(currentTxn(dbi), k, v);
     }
 
     /**
@@ -416,18 +441,20 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public void append(K key, V value) {
         checkStoreNotClosed();
-        byte[] k = writeKey(key);
-        byte[] v = writeValue(value);
-        this.dbi.put(currentTxn(), k, v, PutFlags.MDB_APPEND);
+        doAppend(key, value, this.dbi);
+    }
+
+    private <B> void doAppend(K key, V value, Dbi<B> dbi) {
+        B k = writeKey(key, dbi);
+        B v = writeValue(value, dbi);
+        dbi.put(currentTxn(dbi), k, v, PutFlags.MDB_APPEND);
     }
 
     @Override
     public V putIfAbsent(K key, V value) {
         V old = get(key);
         if (old == null) {
-            byte[] k = writeKey(key);
-            byte[] v = writeValue(value);
-            this.dbi.put(currentTxn(), k, v);
+            doPut(key, value, this.dbi);
             return null;
         } else {
             return old;
@@ -442,15 +469,20 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @throws ClassCastException if type of the specified key is not compatible with this map
      */
     @Override
-    @SuppressWarnings("unchecked")
     public V remove(Object key) {
         checkStoreNotClosed();
-        Txn<byte[]> tx = currentTxn();
-        byte[] kbs = writeKey((K)key);
-        byte[] val = this.dbi.get(tx, kbs);
-        if (val != null) {
-            this.dbi.delete(tx, kbs);
-            return readValue(val);
+        return doRemove(key, this.dbi);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <B> V doRemove(Object key, Dbi<B> dbi) {
+        Txn<B> tx = currentTxn(dbi);
+        B k = writeKey((K)key, dbi);
+        B v = dbi.get(tx, k);
+        if (v != null) {
+            V val = readValue(v);
+            dbi.delete(tx, k);
+            return val;
         } else {
             return null;
         }
@@ -464,14 +496,18 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @throws ClassCastException if type of the specified key is not compatible with this map
      */
     @Override
-    @SuppressWarnings("unchecked")
     public boolean remove(Object key, Object value) {
         checkStoreNotClosed();
-        byte[] k = writeKey((K)key);
-        Txn<byte[]> tx = currentTxn();
-        byte[] v = this.dbi.get(tx, k);
+        return doRemove(key, value, this.dbi);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <B> boolean doRemove(Object key, Object value, Dbi<B> dbi) {
+        B k = writeKey((K)key, dbi);
+        Txn<B> tx = currentTxn(dbi);
+        B v = dbi.get(tx, k);
         if (v != null && this.valueType.compare(readValue(v), (V)value) == 0) {
-            return this.dbi.delete(tx, k);
+            return dbi.delete(tx, k);
         } else {
             return false;
         }
@@ -480,11 +516,15 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public boolean replace(K key, V oldValue, V newValue) {
         checkStoreNotClosed();
-        byte[] k = writeKey(key);
-        Txn<byte[]> tx = currentTxn();
-        byte[] v = this.dbi.get(tx, k);
+        return doReplace(key, oldValue, newValue, this.dbi);
+    }
+
+    private <B> boolean doReplace(K key, V oldValue, V newValue, Dbi<B> dbi) {
+        B k = writeKey(key, dbi);
+        Txn<B> tx = currentTxn(dbi);
+        B v = dbi.get(tx, k);
         if (v != null && this.valueType.compare(readValue(v), oldValue) == 0) {
-            return this.dbi.put(tx, k, writeValue(newValue));
+            return dbi.put(tx, k, writeValue(newValue, dbi));
         } else {
             return false;
         }
@@ -493,12 +533,17 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public V replace(K key, V value) {
         checkStoreNotClosed();
-        Txn<byte[]> tx = currentTxn();
-        byte[] kbs = writeKey(key);
-        byte[] old = this.dbi.get(tx, kbs);
+        return doReplace(key, value, this.dbi);
+    }
+
+    private <B> V doReplace(K key, V value, Dbi<B> dbi) {
+        Txn<B> tx = currentTxn(dbi);
+        B k = writeKey(key, dbi);
+        B old = dbi.get(tx, k);
         if (old != null) {
-            this.dbi.put(tx, kbs, writeValue(value));
-            return readValue(old);
+            V val = readValue(old);
+            dbi.put(tx, k, writeValue(value, dbi));
+            return val;
         } else {
             return null;
         }
@@ -510,11 +555,14 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
             return false;
         }
         checkStoreNotClosed();
+        return doContainsKey(key, this.dbi);
+    }
+
+    private <B> boolean doContainsKey(Object key, Dbi<B> dbi) {
         @SuppressWarnings("unchecked")
-        K k = (K)key;
-        byte[] kbs = writeKey(k);
-        Txn<byte[]> tx = currentTxn();
-        return this.dbi.get(tx, kbs) != null;
+        B k = writeKey((K)key, dbi);
+        Txn<B> tx = currentTxn(dbi);
+        return dbi.get(tx, k) != null;
     }
 
     @Override
@@ -532,13 +580,16 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the key, or null if no such key exists
      */
     private K getMinMax(K key, boolean min, boolean excluding) {
+        return doGetMinMax(key, min, excluding, this.dbi);
+    }
+
+    private <B> K doGetMinMax(K key, boolean min, boolean excluding, Dbi<B> dbi) {
         checkStoreNotClosed();
-        Txn<byte[]> tx = currentTxn();
         if (min) {
             if (excluding) {
-                KeyRange<byte[]> keyRange = KeyRange.greaterThanBackward(writeKey(key));
-                try (CursorIterable<byte[]> cursor = this.dbi.iterate(tx, keyRange)) {
-                    for (CursorIterable.KeyVal<byte[]> kv: cursor) {
+                KeyRange<B> keyRange = KeyRange.greaterThanBackward(writeKey(key, dbi));
+                try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
+                    for (CursorIterable.KeyVal<B> kv: cursor) {
                         return readKey(kv.key());
                     }
                 }
@@ -551,9 +602,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
             }
         } else {
             if (excluding) {
-                KeyRange<byte[]> keyRange = KeyRange.greaterThan(writeKey(key));
-                try (CursorIterable<byte[]> cursor = this.dbi.iterate(tx, keyRange)) {
-                    for (CursorIterable.KeyVal<byte[]> kv: cursor) {
+                KeyRange<B> keyRange = KeyRange.greaterThan(writeKey(key, dbi));
+                try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
+                    for (CursorIterable.KeyVal<B> kv: cursor) {
                         return readKey(kv.key());
                     }
                 }
@@ -592,32 +643,44 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the cursor
      */
     public final MDBCursor<K, V> cursor(K from, K to, boolean reverse) {
-        checkStoreNotClosed();
-        Txn<byte[]> txn = currentTxn();
-        byte[] fromBytes = writeKey(from);
+        return doCursor(from, to, reverse, this.dbi);
+    }
 
-        KeyRange<byte[]> keyRange;
+    private <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, Dbi<B> dbi) {
+        checkStoreNotClosed();
+        Txn<B> txn = currentTxn(dbi);
+        B fromBytes = writeKey(from, dbi);
+
+        KeyRange<B> keyRange;
         if (to == null) {
             keyRange = reverse?
                     KeyRange.atLeastBackward(fromBytes):
                     KeyRange.atLeast(fromBytes);
         } else {
-            byte[] toBytes = writeKey(to);
+            B toBytes = writeKey(to, dbi);
             keyRange = reverse?
                     KeyRange.closedBackward(fromBytes, toBytes):
                     KeyRange.closed(fromBytes, toBytes);
         }
 
-        CursorIterable<byte[]> cursor = this.dbi.iterate(txn, keyRange);
-        return new MDBCursor<>(this, cursor);
+        CursorIterable<B> cursor = dbi.iterate(txn, keyRange);
+        boolean failed = true;
+        try {
+            MDBCursor<K, V> c = new MDBCursor<>(this, cursor);
+            failed = false;
+            return c;
+        } finally {
+            if (failed) cursor.close();
+        }
     }
 
     public final MDBCursor<K, V> cursor(K from, boolean reverse) {
         return cursor(from, null, reverse);
     }
 
-    Txn<byte[]> currentTxn() {
-        return this.store.currentTxn();
+    @SuppressWarnings("unchecked")
+    <B> Txn<B> currentTxn(Dbi<B> dbi) {
+        return (Txn<B>)this.store.currentTxn();
     }
 
     void checkStoreNotClosed() {
@@ -668,7 +731,11 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * {@link MDBStore#removeMap(MDBMap)} in the store.
      */
     void drop(boolean del) {
-        this.dbi.drop(currentTxn());
+        doDrop(del, this.dbi);
+    }
+
+    private <B> void doDrop(boolean del, Dbi<B> dbi) {
+        dbi.drop(currentTxn(dbi));
         if (del) setDeleting();
     }
 
