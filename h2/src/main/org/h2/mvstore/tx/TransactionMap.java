@@ -84,7 +84,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
         this.lockDecisionMaker = transaction.allowNonRepeatableRead()
                 ? new TxDecisionMaker.LockDecisionMaker<>(map.getId(), transaction)
                 : new TxDecisionMaker.RepeatableReadLockDecisionMaker<>(map.getId(), transaction,
-                        map.getValueType(), this::getFromSnapshot);
+                map.getValueType(), this::getFromSnapshot);
 
     }
 
@@ -155,8 +155,8 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
     }
 
     private long adjustSize(RootReference<Long, Record<?, ?>>[] undoLogRootReferences,
-            RootReference<K, VersionedValue<V>> mapRootReference, long[] committingTransactions, long size,
-            long undoLogsTotalSize) {
+                            RootReference<K, VersionedValue<V>> mapRootReference, long[] committingTransactions, long size,
+                            long undoLogsTotalSize) {
         // Entries describing removals from the map by this transaction and all transactions,
         // which are committed but not closed yet,
         // and entries about additions to the map by other uncommitted transactions were counted,
@@ -343,8 +343,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
         DataUtils.checkArgument(value != null, "The value may not be null");
         VersionedValue<V> newValue = VersionedValueCommitted.getInstance(value);
         VersionedValue<V> oldValue = map.put(key, newValue);
-        V result = oldValue == null ? null : oldValue.getCurrentValue();
-        return result;
+        return oldValue == null ? null : oldValue.getCurrentValue();
     }
 
     private V set(K key, V value) {
@@ -370,8 +369,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
             blockingTransaction = decisionMaker.getBlockingTransaction();
             if (decision != MVMap.Decision.ABORT || blockingTransaction == null) {
                 hasChanges |= decision != MVMap.Decision.ABORT;
-                V res = result == null ? null : result.getCurrentValue();
-                return res;
+                return result == null ? null : result.getCurrentValue();
             }
             decisionMaker.reset();
             if (timeoutMillis == -2) {
@@ -461,32 +459,32 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
      */
     public V getFromSnapshot(K key) {
         switch (transaction.isolationLevel) {
-        case READ_UNCOMMITTED: {
-            Snapshot<K,VersionedValue<V>> snapshot = getStatementSnapshot();
-            VersionedValue<V> data = map.get(snapshot.root.root, key);
-            if (data != null) {
-                return data.getCurrentValue();
-            }
-            return null;
-        }
-        case REPEATABLE_READ:
-        case SNAPSHOT:
-        case SERIALIZABLE:
-            if (transaction.hasChanges()) {
+            case READ_UNCOMMITTED: {
                 Snapshot<K,VersionedValue<V>> snapshot = getStatementSnapshot();
                 VersionedValue<V> data = map.get(snapshot.root.root, key);
                 if (data != null) {
-                    long id = data.getOperationId();
-                    if (id != NO_OPERATION_ID && transaction.transactionId == TransactionStore.getTransactionId(id)) {
-                        return data.getCurrentValue();
+                    return data.getCurrentValue();
+                }
+                return null;
+            }
+            case REPEATABLE_READ:
+            case SNAPSHOT:
+            case SERIALIZABLE:
+                if (transaction.hasChanges()) {
+                    Snapshot<K,VersionedValue<V>> snapshot = getStatementSnapshot();
+                    VersionedValue<V> data = map.get(snapshot.root.root, key);
+                    if (data != null) {
+                        long id = data.getOperationId();
+                        if (id != NO_OPERATION_ID && transaction.transactionId == TransactionStore.getTransactionId(id)) {
+                            return data.getCurrentValue();
+                        }
                     }
                 }
-            }
-            //$FALL-THROUGH$
-        case READ_COMMITTED:
-        default:
-            Snapshot<K,VersionedValue<V>> snapshot = getSnapshot();
-            return getFromSnapshot(snapshot.root, snapshot.committingTransactions, key);
+                //$FALL-THROUGH$
+            case READ_COMMITTED:
+            default:
+                Snapshot<K,VersionedValue<V>> snapshot = getSnapshot();
+                return getFromSnapshot(snapshot.root, snapshot.committingTransactions, key);
         }
     }
 
@@ -517,7 +515,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
      */
     public V getImmediate(K key) {
         return useSnapshot((rootReference, committedTransactions) ->
-                                getFromSnapshot(rootReference, committedTransactions, key));
+                getFromSnapshot(rootReference, committedTransactions, key));
     }
 
     Snapshot<K,VersionedValue<V>> getSnapshot() {
@@ -1054,8 +1052,8 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
                     break;
                 }
                 int cmp = snapshotKey == null ? 1 :
-                            uncommittedKey == null ? -1 :
-                            keyType.compare(snapshotKey, uncommittedKey);
+                        uncommittedKey == null ? -1 :
+                                keyType.compare(snapshotKey, uncommittedKey);
                 if (cmp < 0) {
                     next = toElement(snapshotKey, snapshotValue);
                     snapshotKey = null;
@@ -1127,7 +1125,7 @@ public final class TransactionMap<K, V> extends AbstractMap<K,V> {
         X current;
 
         TMIterator(TransactionMap<K, V> transactionMap, K from, K to, Snapshot<K, VersionedValue<V>> snapshot,
-                boolean reverse, boolean forEntries) {
+                   boolean reverse, boolean forEntries) {
             Transaction transaction = transactionMap.getTransaction();
             this.transactionId = transaction.transactionId;
             this.forEntries = forEntries;

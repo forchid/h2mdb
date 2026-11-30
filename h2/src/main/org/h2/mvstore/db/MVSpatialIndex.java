@@ -302,7 +302,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
     public void remove(SessionLocal session) {
         TransactionMap<Spatial, Value> map = getMap(session);
         if (!map.isClosed()) {
-            Transaction t = session.getTransaction();
+            Transaction t = (Transaction) session.getTransaction();
             t.removeMap(map);
         }
     }
@@ -347,7 +347,7 @@ public final class MVSpatialIndex extends MVIndex<Spatial, Value> implements Spa
         if (session == null) {
             return dataMap;
         }
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction) session.getTransaction();
         return dataMap.getInstance(t);
     }
 

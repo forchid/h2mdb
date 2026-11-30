@@ -7,7 +7,6 @@ package org.h2.mvstore.db;
 
 import java.util.Iterator;
 import java.util.List;
-import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Queue;
 import org.h2.api.ErrorCode;
@@ -294,7 +293,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
     public void remove(SessionLocal session) {
         TransactionMap<SearchRow,Value> map = getMap(session);
         if (!map.isClosed()) {
-            Transaction t = session.getTransaction();
+            Transaction t = (Transaction) session.getTransaction();
             t.removeMap(map);
         }
     }
@@ -365,7 +364,7 @@ public final class MVSecondaryIndex extends MVIndex<SearchRow, Value> {
         if (session == null) {
             return dataMap;
         }
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction) session.getTransaction();
         return dataMap.getInstance(t);
     }
 
