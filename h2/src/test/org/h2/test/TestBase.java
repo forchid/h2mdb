@@ -507,6 +507,13 @@ public abstract class TestBase {
         }
     }
 
+    public void assertEquals(int expected, int actual, Object message) {
+        if (expected != actual) {
+            message = message == null? "": message;
+            fail("Expected: " + expected + " actual: " + actual + message);
+        }
+    }
+
     /**
      * Check if two values are equal, and if not throw an exception.
      *
@@ -1348,6 +1355,16 @@ public abstract class TestBase {
             }
         } else {
             assertEquals(expected.intValue(), actual.intValue());
+        }
+    }
+
+    protected void assertEquals(Integer expected, Integer actual, String message) {
+        if (expected == null || actual == null) {
+            if (expected != actual) {
+                assertEquals(message, "" + expected, "" + actual);
+            }
+        } else {
+            assertEquals(expected.intValue(), actual.intValue(), message);
         }
     }
 

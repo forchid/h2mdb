@@ -51,7 +51,7 @@ import org.h2.schema.SchemaObject;
 import org.h2.schema.Sequence;
 import org.h2.schema.TriggerObject;
 import org.h2.security.auth.Authenticator;
-import org.h2.storage.StorageEngine;
+import org.h2.storage.db.StoreEngine;
 import org.h2.store.DataHandler;
 import org.h2.store.FileLock;
 import org.h2.store.FileLockMethod;
@@ -204,7 +204,7 @@ public final class Database implements DataHandler, CastDataProvider {
     private final int pageSize;
     private int defaultTableType = Table.TYPE_CACHED;
     private final DbSettings dbSettings;
-    private final StorageEngine store;
+    private final StoreEngine store;
     private boolean allowBuiltinAliasOverride;
     private final AtomicReference<DbException> backgroundException = new AtomicReference<>();
     private JavaObjectSerializer javaObjectSerializer;
@@ -433,7 +433,7 @@ public final class Database implements DataHandler, CastDataProvider {
         powerOffCount = count;
     }
 
-    public StorageEngine getStore() {
+    public StoreEngine getStore() {
         return store;
     }
 

@@ -74,5 +74,7 @@ Export-Package: org.h2;version="${version}",
  org.h2.server.web;version="${version}",
  org.h2.store.fs;version="${version}",
  org.h2.storage;version="${version}"
+ org.h2.storage.db;version="${version}"
+ org.h2.storage.tx;version="${version}"
 Provide-Capability: osgi.service;objectClass:List<String>=org.osgi.service.jdbc.DataSourceFactory
 Premain-Class: org.h2.util.Profiler

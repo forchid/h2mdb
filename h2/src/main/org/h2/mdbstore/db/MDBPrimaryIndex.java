@@ -11,12 +11,13 @@ import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexType;
 import org.h2.mdbstore.MDBMap;
-import org.h2.mdbstore.MDBStore;
+import org.h2.mdbstore.tx.MDBTxEngine;
 import org.h2.mvstore.db.RowDataType;
 import org.h2.mvstore.type.LongDataType;
 import org.h2.result.Row;
 import org.h2.result.SearchRow;
 import org.h2.result.SortOrder;
+import org.h2.storage.tx.Tx;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableFilter;
 
@@ -39,16 +40,27 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         this.mdbTable = table;
         RowDataType valueType = table.getRowFactory().getRowDataType();
         this.mapName = "table." + getId();
-        MDBStore txStore = table.getTransactionStore();
-        this.dataMap = txStore.executeWrite(() -> {
-            MDBMap<Long, SearchRow> map = txStore.openMap(this.mapName, LongDataType.INSTANCE, valueType);
+
+        Tx tx = table.getTransactionBegin();
+        boolean failed = true;
+        try {
+            MDBTxEngine txEngine = table.getTransactionStore();
+            this.dataMap = txEngine.openMap(this.mapName, LongDataType.INSTANCE, valueType);
             if (!db.isStarting()) {
-                map.clear();
+                this.dataMap.clear();
             }
-            Long k = map.lastKey();
+            this.dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
+            Long k = this.dataMap.lastKey();
             this.lastKey.set(k == null ? 0 : k);
-            return map;
-        });
+            tx.commit();
+            failed = false;
+        } finally {
+            if (failed) tx.rollback();
+        }
+    }
+
+    public String getMapName() {
+        return this.mapName;
     }
 
     @Override

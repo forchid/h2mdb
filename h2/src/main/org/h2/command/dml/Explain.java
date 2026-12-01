@@ -18,7 +18,7 @@ import org.h2.expression.Expression;
 import org.h2.expression.ExpressionColumn;
 import org.h2.result.LocalResult;
 import org.h2.result.ResultInterface;
-import org.h2.storage.StorageEngine;
+import org.h2.storage.db.StoreEngine;
 import org.h2.table.Column;
 import org.h2.util.HasSQL;
 import org.h2.value.TypeInfo;
@@ -77,7 +77,7 @@ public class Explain extends Prepared {
         if (maxrows >= 0) {
             String plan;
             if (executeCommand) {
-                StorageEngine store = null;
+                StoreEngine store = null;
                 if (db.isPersistent()) {
                     store = db.getStore();
                     store.statisticsStart();

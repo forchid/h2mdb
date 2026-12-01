@@ -4,8 +4,9 @@
  * Initial Developer: H2 Group
  */
 
-package org.h2.storage;
+package org.h2.storage.tx;
 
+import org.h2.storage.StoreMap;
 import org.h2.value.VersionedValue;
 
 /**
@@ -17,6 +18,8 @@ import org.h2.value.VersionedValue;
  * need to be restored.
  */
 public interface RollbackListener {
+
+    RollbackListener NONE = (map, key, existingValue, restoredValue) -> {};
 
     /**
      * Notified of a single map change (add/update/remove)

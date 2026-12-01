@@ -3,15 +3,13 @@
  * and the EPL 1.0 (https://h2database.com/html/license.html).
  * Initial Developer: H2 Group
  */
-package org.h2.mvstore.tx;
-
-import java.util.BitSet;
+package org.h2.storage.tx;
 
 /**
  * Class VersionedBitSet combines very limited functionality of a standard BitSet and a version field.
  * This will allow bit set to be immutable. In addition, it allows bit set and version to be changed atomically.
  */
-final class VersionedBitSet {
+public final class VersionedBitSet {
 
     public final long[] bits;
     private final long version;

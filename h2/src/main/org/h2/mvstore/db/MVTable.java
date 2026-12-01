@@ -37,10 +37,10 @@ import org.h2.result.LocalResult;
 import org.h2.result.Row;
 import org.h2.result.SearchRow;
 import org.h2.result.SortOrder;
+import org.h2.storage.db.StoreTable;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.Table;
-import org.h2.table.TableBase;
 import org.h2.table.TableType;
 import org.h2.util.DebuggingThreadLocal;
 import org.h2.util.Utils;
@@ -50,7 +50,7 @@ import org.h2.value.TypeInfo;
 /**
  * A table stored in a MVStore.
  */
-public class MVTable extends TableBase {
+public class MVTable extends StoreTable {
     /**
      * The table name this thread is waiting to lock.
      */
@@ -479,7 +479,7 @@ public class MVTable extends TableBase {
 
     @Override
     public void removeRow(SessionLocal session, Row row) {
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (int i = indexes.size() - 1; i >= 0; i--) {
@@ -514,7 +514,7 @@ public class MVTable extends TableBase {
 
     @Override
     public void addRow(SessionLocal session, Row row) {
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (Index index : indexes) {
@@ -535,7 +535,7 @@ public class MVTable extends TableBase {
     @Override
     public void updateRow(SessionLocal session, Row oldRow, Row newRow) {
         newRow.setKey(oldRow.getKey());
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         long savepoint = t.setSavepoint();
         try {
             for (Index index : indexes) {
@@ -645,7 +645,8 @@ public class MVTable extends TableBase {
      *
      * @return the transaction
      */
-    Transaction getTransactionBegin() {
+    @Override
+    protected Transaction getTransactionBegin() {
         // TODO need to commit/rollback the transaction
         return transactionStore.begin();
     }
@@ -917,6 +918,7 @@ public class MVTable extends TableBase {
         // ok
     }
 
+    @Override
     public boolean getContainsLargeObject() {
         return containsLargeObject;
     }

@@ -6,29 +6,39 @@
 
 package org.h2.mdbstore.db;
 
+import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
 import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
 import org.h2.mdbstore.MDBStore;
-import org.h2.mvstore.db.MVTable;
+import org.h2.mdbstore.tx.MDBTx;
+import org.h2.mdbstore.tx.MDBTxEngine;
+import org.h2.message.DbException;
 import org.h2.mvstore.db.ValueDataType;
 import org.h2.mvstore.type.MetaType;
-import org.h2.storage.RollbackListener;
-import org.h2.storage.StorageEngine;
-import org.h2.storage.Tx;
+import org.h2.storage.tx.RollbackListener;
+import org.h2.storage.db.StoreEngine;
+import org.h2.storage.tx.Tx;
+import org.h2.storage.db.StoreTable;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
+import org.lmdbjava.Dbi;
+import org.lmdbjava.Env;
+import org.lmdbjava.LmdbException;
+import static org.lmdbjava.LmdbNativeException.PageCorruptedException;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
-public class MDBEngine implements StorageEngine {
+public class MDBEngine implements StoreEngine {
 
     private final String fileName;
 
@@ -36,6 +46,14 @@ public class MDBEngine implements StorageEngine {
      * The store.
      */
     private final MDBStore mdbStore;
+
+    private final MDBTxEngine txEngine;
+
+    /**
+     * The map of open tables.
+     * Key: the map name, value: the table.
+     */
+    private final ConcurrentMap<String, MDBTable> tableMap = new ConcurrentHashMap<>();
 
     public MDBEngine(Database db) {
         String dbPath = db.getDatabasePath();
@@ -56,10 +74,21 @@ public class MDBEngine implements StorageEngine {
         } else {
             this.fileName = null;
         }
-        this.mdbStore = builder.metaDataType(new MetaType<>(db, null))
-                .dataType(new ValueDataType(db, null))
-                .lockTimeout(db.getLockTimeout())
-                .open();
+
+        int lockTimeout = db.getLockTimeout();
+        boolean failed = true;
+        try {
+            this.mdbStore = builder.lockTimeout(lockTimeout).open();
+            this.txEngine = new MDBTxEngine(this.mdbStore,
+                    new MetaType<>(db, null),
+                    new ValueDataType(db, null),
+                    lockTimeout);
+            failed = false;
+        } catch (LmdbException e) {
+            throw convertLmdbException(e);
+        } finally {
+            if (failed) closeImmediately();
+        }
     }
 
     @Override
@@ -68,18 +97,25 @@ public class MDBEngine implements StorageEngine {
     }
 
     @Override
-    public MDBStore getTransactionStore() {
-        return this.mdbStore;
+    public MDBTxEngine getTransactionStore() {
+        return this.txEngine;
     }
 
     @Override
-    public MVTable createTable(CreateTableData data) {
-        return null;
+    public MDBTable createTable(CreateTableData data) {
+        try {
+            MDBTable table = new MDBTable(data, this);
+            this.tableMap.put(table.getMapName(), table);
+            return table;
+        } catch (LmdbException e) {
+            throw convertLmdbException(e);
+        }
     }
 
     @Override
-    public void removeTable(MVTable table) {
-        throw new UnsupportedOperationException();
+    public void removeTable(StoreTable table) {
+        MDBTable t = (MDBTable)table;
+        this.tableMap.remove(t.getMapName());
     }
 
     @Override
@@ -94,18 +130,28 @@ public class MDBEngine implements StorageEngine {
 
     @Override
     public void close(int allowedCompactionTime) {
-        this.mdbStore.close(allowedCompactionTime);
+        try {
+            this.txEngine.close();
+            this.mdbStore.close(allowedCompactionTime);
+        } catch (LmdbException e) {
+            this.mdbStore.closeImmediately();
+            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, "Closing");
+        }
     }
 
     @Override
     public void closeImmediately() {
-        this.mdbStore.closeImmediately();
+        try {
+            if (this.txEngine != null) this.txEngine.closeImmediately();
+        } finally {
+            if (this.mdbStore != null) this.mdbStore.closeImmediately();
+        }
     }
 
     @Override
     public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
                     IsolationLevel isolationLevel) {
-        throw new UnsupportedOperationException();
+        return this.txEngine.begin(listener, timeoutMillis, ownerId, isolationLevel);
     }
 
     @Override
@@ -120,12 +166,14 @@ public class MDBEngine implements StorageEngine {
 
     @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
-        throw new UnsupportedOperationException();
+        MDBTx t = (MDBTx)session.getTransaction();
+        t.setName(transactionName);
+        t.prepare();
     }
 
     @Override
-    public MVTable getTable(String tableName) {
-        throw new UnsupportedOperationException();
+    public MDBTable getTable(String tableName) {
+        return this.tableMap.get(tableName);
     }
 
     @Override
@@ -216,6 +264,29 @@ public class MDBEngine implements StorageEngine {
     @Override
     public void setCacheSize(int kb) {
 
+    }
+
+    /**
+     * Convert a LmdbException to the similar exception used
+     * for the table/sql layers.
+     *
+     * @param e the illegal state exception
+     * @return the database exception
+     */
+    DbException convertLmdbException(LmdbException e) {
+        if (e instanceof Env.AlreadyClosedException || e instanceof MDBStore.NotOpenException) {
+            throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, this.fileName);
+        } else if (e instanceof Env.VersionMismatchException) {
+            throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, this.fileName);
+        } else if (e instanceof Env.FileInvalidException || e instanceof PageCorruptedException) {
+            throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, this.fileName);
+        } else if (e instanceof MDBStore.FileLockedException) {
+            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
+        } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
+            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
+        } else {
+            throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
+        }
     }
 
 }

@@ -65,6 +65,7 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
         boolean failed = true;
         try {
             this.iterator.remove();
+            this.map.markDirty();
             failed = false;
         } finally {
             if (failed) close();

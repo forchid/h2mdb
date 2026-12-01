@@ -30,9 +30,10 @@ import org.h2.mvstore.MVStoreTool;
 import org.h2.mvstore.tx.Transaction;
 import org.h2.mvstore.tx.TransactionStore;
 import org.h2.mvstore.type.MetaType;
-import org.h2.storage.RollbackListener;
-import org.h2.storage.StorageEngine;
-import org.h2.storage.Tx;
+import org.h2.storage.tx.RollbackListener;
+import org.h2.storage.db.StoreEngine;
+import org.h2.storage.tx.Tx;
+import org.h2.storage.db.StoreTable;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.HasSQL;
@@ -45,7 +46,7 @@ import org.h2.value.Value;
 /**
  * A store with open tables.
  */
-public final class Store implements StorageEngine {
+public final class Store implements StoreEngine {
 
     /**
      * Convert password from byte[] to char[].
@@ -249,9 +250,10 @@ public final class Store implements StorageEngine {
      * @param table the table
      */
     @Override
-    public void removeTable(MVTable table) {
+    public void removeTable(StoreTable table) {
         try {
-            tableMap.remove(table.getMapName());
+            MVTable t = (MVTable)table;
+            tableMap.remove(t.getMapName());
         } catch (MVStoreException e) {
             throw convertMVStoreException(e);
         }
@@ -336,7 +338,7 @@ public final class Store implements StorageEngine {
      */
     @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
-        Transaction t = session.getTransaction();
+        Transaction t = (Transaction)session.getTransaction();
         t.setName(transactionName);
         t.prepare();
         mvStore.commit();

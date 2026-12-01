@@ -18,7 +18,7 @@ import org.h2.engine.SessionLocal;
 import org.h2.expression.Expression;
 import org.h2.message.DbException;
 import org.h2.result.ResultInterface;
-import org.h2.storage.StorageEngine;
+import org.h2.storage.db.StoreEngine;
 import org.h2.store.FileLister;
 import org.h2.store.fs.FileUtils;
 
@@ -52,7 +52,7 @@ public class BackupCommand extends Prepared {
             throw DbException.get(ErrorCode.DATABASE_IS_NOT_PERSISTENT);
         }
         try {
-            StorageEngine store = db.getStore();
+            StoreEngine store = db.getStore();
             store.flush();
             String name = db.getName();
             name = FileUtils.getName(name);

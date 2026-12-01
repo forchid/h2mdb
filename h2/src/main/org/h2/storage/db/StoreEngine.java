@@ -4,14 +4,15 @@
  * Initial Developer: H2 Group
  */
 
-package org.h2.storage;
+package org.h2.storage.db;
 
 import org.h2.command.ddl.CreateTableData;
 import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
-import org.h2.mvstore.db.MVTable;
+import org.h2.storage.tx.RollbackListener;
+import org.h2.storage.tx.Tx;
+import org.h2.storage.tx.TxEngine;
 import org.h2.store.InDoubtTransaction;
-import org.h2.table.Table;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ import java.util.zip.ZipOutputStream;
  * A storage engine with open tables for database, represents the
  * underlying store components such as MVStore or MDBStore db store.
  */
-public interface StorageEngine {
+public interface StoreEngine {
 
     /**
      * Initialize the store. This is needed before a transaction can be opened.
@@ -43,14 +44,14 @@ public interface StorageEngine {
      * @param data CreateTableData
      * @return table created
      */
-    Table createTable(CreateTableData data);
+    StoreTable createTable(CreateTableData data);
 
     /**
      * Remove a table.
      *
      * @param table the table
      */
-    void removeTable(MVTable table);
+    void removeTable(StoreTable table);
 
     boolean isReadOnly();
 
@@ -102,12 +103,12 @@ public interface StorageEngine {
     void prepareCommit(SessionLocal session, String transactionName);
 
     /**
-     * Get MVTable by table name.
+     * Get table by table name.
      *
      * @param tableName table name
-     * @return MVTable
+     * @return the table
      */
-    MVTable getTable(String tableName);
+    StoreTable getTable(String tableName);
 
     /**
      * Remove all temporary maps.

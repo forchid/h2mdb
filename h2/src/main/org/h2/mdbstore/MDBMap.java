@@ -44,7 +44,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     // These fields only changed in writer txn.
     private int state = STATE_NORMAL;
     private boolean volatileChanged;
-    private boolean dirty;
+    private final ThreadLocal<Boolean> dirty = ThreadLocal.withInitial(()->false);
     private boolean readOnly;
 
     // constructor for cloneIt()
@@ -172,6 +172,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
                     @Override
                     public void remove() {
                         cursor.delete();
+                        MDBMap.this.markDirty();
                     }
                 };
             }
@@ -405,15 +406,14 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         return dbi.get(currentTxn(dbi), writeKey((K)key, dbi));
     }
 
-    private void markDirty() {
-        if (!this.dirty) {
-            this.dirty = true;
-            this.store.markDirty(this);
-        }
+    void markDirty() {
+        boolean dirty = this.dirty.get();
+        this.store.markDirty(this, !dirty);
+        if (!dirty) this.dirty.set(true);
     }
 
     void cleanDirty() {
-        this.dirty = false;
+        this.dirty.set(false);
     }
 
     @Override
@@ -427,6 +427,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         B k = writeKey(key, dbi);
         B v = writeValue(value, dbi);
         dbi.put(currentTxn(dbi), k, v);
+        markDirty();
     }
 
     /**
@@ -448,6 +449,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         B k = writeKey(key, dbi);
         B v = writeValue(value, dbi);
         dbi.put(currentTxn(dbi), k, v, PutFlags.MDB_APPEND);
+        markDirty();
     }
 
     @Override
@@ -482,6 +484,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         if (v != null) {
             V val = readValue(v);
             dbi.delete(tx, k);
+            markDirty();
             return val;
         } else {
             return null;
@@ -507,7 +510,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         Txn<B> tx = currentTxn(dbi);
         B v = dbi.get(tx, k);
         if (v != null && this.valueType.compare(readValue(v), (V)value) == 0) {
-            return dbi.delete(tx, k);
+            boolean ok = dbi.delete(tx, k);
+            markDirty();
+            return ok;
         } else {
             return false;
         }
@@ -524,7 +529,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         Txn<B> tx = currentTxn(dbi);
         B v = dbi.get(tx, k);
         if (v != null && this.valueType.compare(readValue(v), oldValue) == 0) {
-            return dbi.put(tx, k, writeValue(newValue, dbi));
+            boolean ok = dbi.put(tx, k, writeValue(newValue, dbi));
+            markDirty();
+            return ok;
         } else {
             return false;
         }
@@ -543,6 +550,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         if (old != null) {
             V val = readValue(old);
             dbi.put(tx, k, writeValue(value, dbi));
+            markDirty();
             return val;
         } else {
             return null;
@@ -737,6 +745,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     private <B> void doDrop(boolean del, Dbi<B> dbi) {
         dbi.drop(currentTxn(dbi));
         if (del) setDeleting();
+        markDirty();
     }
 
     int calcNewState(int oldState, int stateBit, boolean isSet) {
@@ -980,116 +989,6 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
                 return new MDBMap<>(config, getKeyType(), getValueType());
             }
             throw new IllegalArgumentException("Incompatible map type");
-        }
-    }
-
-    static final class TxMapBuilder<K,V> extends Builder<K,V> {
-
-        private final MDBMap<String, DataType<?>> typeRegistry;
-        @SuppressWarnings("rawtypes")
-        private final DataType defaultDataType;
-
-        TxMapBuilder(MDBMap<String, DataType<?>> typeRegistry, DataType<?> defaultDataType) {
-            this.typeRegistry = typeRegistry;
-            this.defaultDataType = defaultDataType;
-        }
-
-        private void registerDataType(DataType<?> dataType) {
-            String key = getDataTypeRegistrationKey(dataType);
-            typeRegistry.putIfAbsent(key, dataType);
-        }
-
-        static String getDataTypeRegistrationKey(DataType<?> dataType) {
-            return Integer.toHexString(Objects.hashCode(dataType));
-        }
-
-        @SuppressWarnings("unchecked")
-        @Override
-        public MDBMap<K,V> create(MDBStore store, Map<String, Object> config) {
-            DataType<K> keyType = getKeyType();
-            if (keyType == null) {
-                String keyTypeKey = (String) config.remove("key");
-                if (keyTypeKey != null) {
-                    keyType = (DataType<K>)typeRegistry.get(keyTypeKey);
-                    if (keyType == null) {
-                        String m = "Data type with hash "+ keyTypeKey + " can not be found";
-                        throw new LmdbException(m);
-                    }
-                    setKeyType(keyType);
-                }
-            } else {
-                registerDataType(keyType);
-            }
-
-            DataType<V> valueType = getValueType();
-            if (valueType == null) {
-                String valueTypeKey = (String) config.remove("val");
-                if (valueTypeKey != null) {
-                    valueType = (DataType<V>)typeRegistry.get(valueTypeKey);
-                    if (valueType == null) {
-                        String m = "Data type with hash "+ valueTypeKey + " can not be found";
-                        throw new LmdbException(m);
-                    }
-                    setValueType(valueType);
-                }
-            } else {
-                registerDataType(valueType);
-            }
-
-            if (getKeyType() == null) {
-                setKeyType(defaultDataType);
-                registerDataType(getKeyType());
-            }
-            if (getValueType() == null) {
-                setValueType(defaultDataType);
-                registerDataType(getValueType());
-            }
-
-            config.put("store", store);
-            config.put("key", getKeyType());
-            config.put("val", getValueType());
-            return create(config);
-        }
-
-        @Override
-        protected MDBMap<K,V> create(Map<String,Object> config) {
-            if ("rtree".equals(config.get("type"))) {
-                throw new UnsupportedOperationException();
-            }
-            return new TMVMap<>(config, getKeyType(), getValueType());
-        }
-
-        private static final class TMVMap<K,V> extends MDBMap<K,V> {
-            private final String type;
-
-            TMVMap(Map<String, Object> config, DataType<K> keyType, DataType<V> valueType) {
-                super(config, keyType, valueType);
-                type = (String)config.get("type");
-            }
-
-            private TMVMap(MDBMap<K, V> source) {
-                super(source);
-                type = source.getType();
-            }
-
-            @Override
-            protected MDBMap<K, V> cloneIt() {
-                return new TMVMap<>(this);
-            }
-
-            @Override
-            public String getType() {
-                return type;
-            }
-
-            @Override
-            protected String asString(String name) {
-                StringBuilder buff = new StringBuilder();
-                buff.append(super.asString(name));
-                DataUtils.appendMap(buff, "key", getDataTypeRegistrationKey(getKeyType()));
-                DataUtils.appendMap(buff, "val", getDataTypeRegistrationKey(getValueType()));
-                return buff.toString();
-            }
         }
     }
 

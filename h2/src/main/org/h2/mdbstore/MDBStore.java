@@ -8,7 +8,6 @@ package org.h2.mdbstore;
 
 import org.h2.engine.Constants;
 import org.h2.mvstore.type.*;
-import org.h2.storage.TxEngine;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
 import org.lmdbjava.*;
@@ -35,7 +34,7 @@ import static java.lang.ThreadLocal.withInitial;
 /**
  * The MDB store that holds a LMDB env, supports Dbi(map) ops and txn management.
  */
-public class MDBStore implements TxEngine {
+public class MDBStore implements AutoCloseable {
 
     /**
      * Store is open.
@@ -54,15 +53,14 @@ public class MDBStore implements TxEngine {
      */
     private static final int STATE_CLOSED = 2;
 
-    private static final String TYPE_REGISTRY_NAME = "_";
     private static final String MAP_STATE_NAME = "*";
 
     // Txn states.
-    private static final ThreadLocal<Txn<?>> localTxn = new ThreadLocal<>();
+    private final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
     // Local maps includes txn dirty maps such as modified, volatile, deleting and
     // opening map, handled and cleared in commit() or rollback().
-    private static final ThreadLocal<Map<String, MDBMap<?, ?>>> localMaps = withInitial(HashMap::new);
-    private static final ThreadLocal<Semaphore> localOpenSem = new ThreadLocal<>();
+    private final ThreadLocal<Map<String, MDBMap<?, ?>>> localMaps = withInitial(HashMap::new);
+    private final ThreadLocal<Semaphore> localOpenSem = new ThreadLocal<>();
 
     private volatile int state = STATE_OPEN;
     private volatile boolean closingPanic;
@@ -74,14 +72,13 @@ public class MDBStore implements TxEngine {
     private FileLock fileLock;
     private final Env<?> env;
     private final Class<?> bufferClass;
+    private final AtomicLong nextSavepoint = new AtomicLong();
     private final AtomicLong txnCounter = new AtomicLong(0);
     private final Semaphore writeSem = new Semaphore(1);
     private final Semaphore openMapSem = new Semaphore(1);
     private final long lockTimeout;
     private final ConcurrentMap<String, MDBMap<?, ?>> sharedMaps = new ConcurrentHashMap<>();
 
-    private final MDBMap<String, DataType<?>> typeRegistry;
-    private final DataType<?> dataType;
     private final MDBMap<String, Integer> mapStates;
 
     MDBStore(Builder builder) {
@@ -105,12 +102,14 @@ public class MDBStore implements TxEngine {
                     this.fileLock = this.lockChan.tryLock();
                 }
                 if (this.fileLock == null) {
-                    throw new LmdbException("Failed to acquired filelock that held by another process");
+                    String m = "Failed to acquired filelock that held by another process";
+                    throw new FileLockedException(m);
                 }
             }
             failed = false;
         } catch (OverlappingFileLockException e) {
-            throw new LmdbException("Failed to acquired filelock that held by another thread", e);
+            String m = "Failed to acquired filelock that held by another thread";
+            throw new FileLockedException(m, e);
         } catch (IOException e) {
             throw new LmdbException("Failed to create MDBStore file", e);
         } finally {
@@ -147,12 +146,6 @@ public class MDBStore implements TxEngine {
             removeTempFile();
             // Recycle stale readers' space.
             this.env.readerCheck();
-
-            this.dataType = builder.dataType == null ?
-                    new ObjectDataType() : builder.dataType;
-            this.typeRegistry = openTypeRegistry(builder.metaDataType == null ?
-                    new MetaType<>(null, null):
-                    builder.metaDataType);
             this.mapStates = openMapStates();
             commit();
 
@@ -182,13 +175,6 @@ public class MDBStore implements TxEngine {
             IOUtils.closeSilently(this.lockChan);
             this.lockChan = null;
         }
-    }
-
-    private MDBMap<String, DataType<?>> openTypeRegistry(MetaType<?> metaDataType) {
-        MDBMap.Builder<String, DataType<?>> builder = new MDBMap.Builder<String, DataType<?>>()
-                .keyType(StringDataType.INSTANCE)
-                .valueType(metaDataType);
-        return openMap(TYPE_REGISTRY_NAME, builder, true);
     }
 
     private MDBMap<String, Integer> openMapStates() {
@@ -241,9 +227,9 @@ public class MDBStore implements TxEngine {
      * otherwise a new txn.
      */
     Txn<?> currentTxn() {
-        Txn<?> tx = localTxn.get();
+        LocalTxn tx = this.localTxn.get();
         if (tx == null) begin();
-        return localTxn.get();
+        return this.localTxn.get().curr.txn;
     }
 
     /**
@@ -354,10 +340,9 @@ public class MDBStore implements TxEngine {
      * @param readOnly the readonly flag
      */
     public void begin(boolean readOnly) {
-        Txn<?> tx = localTxn.get();
-        if (tx != null) {
+        LocalTxn local = this.localTxn.get();
+        if (local != null) {
             commit();
-            tx = null;
         }
 
         // Support single writer and waiting timeout
@@ -378,13 +363,15 @@ public class MDBStore implements TxEngine {
             }
         }
 
+        Txn<?> tx = null;
         boolean failed = true;
         try {
             this.txnCounter.getAndIncrement();
             checkOpen();
             if (readOnly) tx = this.env.txnRead();
             else tx = this.env.txnWrite();
-            localTxn.set(tx);
+            long id = this.nextSavepoint.getAndIncrement();
+            this.localTxn.set(new LocalTxn(id, tx));
             failed = false;
         } finally {
             if (failed) {
@@ -397,14 +384,78 @@ public class MDBStore implements TxEngine {
         }
     }
 
+    /**
+     * Set a savepoint. The ability of read or write decided by its parent's.
+     *
+     * @return the savepoint id
+     */
+    public long setSavepoint() {
+        checkOpen();
+        Savepoint sp = doSetSavepoint(this.env);
+        this.localTxn.get().setSavepoint(sp);
+        return sp.id;
+    }
+
+    /**
+     * Rollback to the specified savepoint.
+     *
+     * @param savepointId the savepoint id to rollback
+     * @throws org.h2.mdbstore.MDBStore.SavepointInvalidException
+     *  if the savepointId not found.
+     */
+    public void rollbackToSavepoint(long savepointId) {
+        checkNotClosed();
+        LocalTxn local = this.localTxn.get();
+        Savepoint curr = local.curr;
+
+        while (curr.txn != local.root) {
+            Savepoint parent = curr.parent;
+            try {
+                local.curr = parent;
+                long id = curr.id;
+                curr.abort();
+                if (id == savepointId) {
+                    return;
+                }
+            } finally {
+                curr.close();
+            }
+            curr.parent = null;
+            curr = local.curr;
+        }
+
+        throw new SavepointInvalidException(savepointId);
+    }
+
+    private <B> Savepoint doSetSavepoint(Env<B> env) {
+        @SuppressWarnings("unchecked")
+        Txn<B> parent = (Txn<B>)currentTxn();
+        Txn<B> child;
+        if (parent.isReadOnly()) {
+            child = env.txn(parent, TxnFlags.MDB_RDONLY_TXN);
+        } else {
+            child = env.txn(parent);
+        }
+        boolean failed = true;
+        try {
+            long id = this.nextSavepoint.getAndIncrement();
+            Savepoint sp = new Savepoint(id, child);
+            failed = false;
+            return sp;
+        } finally {
+            if (failed) child.close();
+        }
+    }
+
     public void commit() {
-        Txn<?> tx = localTxn.get();
-        if (tx == null) {
+        LocalTxn local = this.localTxn.get();
+        if (local == null) {
             return;
         }
 
-        Map<String, MDBMap<?, ?>> localMaps = MDBStore.localMaps.get();
+        Map<String, MDBMap<?, ?>> localMaps = this.localMaps.get();
         Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator = null;
+        Txn<?> tx = local.root;
         boolean readOnly = tx.isReadOnly();
         if (!localMaps.isEmpty()) {
             Set<Map.Entry<String, MDBMap<?, ?>>> maps = localMaps.entrySet();
@@ -444,17 +495,18 @@ public class MDBStore implements TxEngine {
     }
 
     public void rollback() {
-        Txn<?> tx = localTxn.get();
-        if (tx == null) {
+        LocalTxn local = this.localTxn.get();
+        if (local == null) {
             return;
         }
 
+        Txn<?> tx = local.root;
         boolean readOnly = tx.isReadOnly();
         try {
             try {
                 tx.close();
             } finally {
-                Map<String, MDBMap<?, ?>> localMaps = MDBStore.localMaps.get();
+                Map<String, MDBMap<?, ?>> localMaps = this.localMaps.get();
                 if (!localMaps.isEmpty()) {
                     Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator;
                     mapIterator = localMaps.entrySet().iterator();
@@ -477,7 +529,7 @@ public class MDBStore implements TxEngine {
             openSem.release();
             localOpenSem.remove();
         }
-        localTxn.remove();
+        this.localTxn.remove();
         long n = this.txnCounter.decrementAndGet();
         try {
             if (!readOnly) this.writeSem.release();
@@ -530,16 +582,19 @@ public class MDBStore implements TxEngine {
         return openMap(name, new MDBMap.Builder<>());
     }
 
-    @Override
     public boolean hasMap(String name) {
         checkNotClosed();
-        return this.mapStates.containsKey(name);
-    }
+        MDBMap<?, ?> map = localMaps.get().get(name);
+        if (map != null && !map.isDeleting()) {
+            return true;
+        }
 
-    @Override
-    public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
-        return openMap(name, new MDBMap.TxMapBuilder<K, V>(typeRegistry, dataType)
-                                            .keyType(keyType).valueType(valueType));
+        map = this.sharedMaps.get(name);
+        if (map != null && !map.isDeleting() && !map.isDeleted()) {
+            return true;
+        }
+
+        return this.mapStates.containsKey(name);
     }
 
     /**
@@ -563,7 +618,7 @@ public class MDBStore implements TxEngine {
     private <M extends MDBMap<K, V>, K, V> M openMap(String name, MDBMap.MapBuilder<M, K, V> builder,
                                                      boolean internal) {
         Objects.requireNonNull(name, "map name is null");
-        if (!internal && (TYPE_REGISTRY_NAME.equals(name) || MAP_STATE_NAME.equals(name))) {
+        if (!internal && (MAP_STATE_NAME.equals(name))) {
             throw new IllegalArgumentException("map name not allowed: "+ name);
         }
 
@@ -665,8 +720,28 @@ public class MDBStore implements TxEngine {
         this.mapStates.put(map.getName(), newState);
     }
 
-    <K, V> void markDirty(MDBMap<K,V> map) {
-        localMaps.get().put(map.getName(), map);
+    <K, V> void markDirty(MDBMap<K,V> map, boolean cacheMap) {
+        if (cacheMap) localMaps.get().put(map.getName(), map);
+        this.localTxn.get().curr.markDirty();
+    }
+
+    /**
+     * Check the current txn whether is dirty or not.
+     *
+     * @return true if current txn is dirty.
+     */
+    public boolean isDirty() {
+        checkOpen();
+        LocalTxn local = this.localTxn.get();
+        if (local == null) return false;
+        Savepoint curr = local.curr;
+
+        while (curr != null) {
+            if (curr.dirty) return true;
+            else curr = curr.parent;
+        }
+
+        return false;
     }
 
     private static class DataTypeWrapper<K> {
@@ -884,6 +959,53 @@ public class MDBStore implements TxEngine {
         }
     }
 
+    static class Savepoint {
+
+        final long id;
+        // Note that Txn.getId() is always its parent's!
+        Txn<?> txn;
+        private boolean dirty;
+        private Savepoint parent;
+
+        public Savepoint(long id, Txn<?> txn) {
+            this.id = id;
+            this.txn = txn;
+        }
+
+        public void abort() {
+            this.txn.abort();
+        }
+
+        public void close() {
+            this.txn.close();
+        }
+
+        public void markDirty() {
+            this.dirty = true;
+        }
+
+        public void clearDirty() {
+            this.dirty = false;
+        }
+    }
+
+    private static class LocalTxn {
+
+        final Txn<?> root;
+        Savepoint curr;
+
+        LocalTxn(long id, Txn<?> root) {
+            this.root = root;
+            this.curr = new Savepoint(id, root);
+        }
+
+        public void setSavepoint(Savepoint sp) {
+            sp.parent = this.curr;
+            this.curr = sp;
+        }
+
+    }
+
     /**
      * A builder for an MDBStore.
      */
@@ -906,8 +1028,6 @@ public class MDBStore implements TxEngine {
         int maxReaders = 1 << 10;
         boolean noSync;
 
-        MetaType<?> metaDataType;
-        DataType<?> dataType;
         int lockTimeout;
         BufferProxy<?> bufferProxy = defaultBufferProxy;
 
@@ -933,24 +1053,6 @@ public class MDBStore implements TxEngine {
          */
         public Builder noSync() {
             this.noSync = true;
-            return this;
-        }
-
-        /**
-         * @param metaDataType the data type for type registry map values
-         * @return the builder
-         */
-        public Builder metaDataType(MetaType<?> metaDataType) {
-            this.metaDataType = metaDataType;
-            return this;
-        }
-
-        /**
-         * @param dataType default data type for map keys and values
-         * @return the builder
-         */
-        public Builder dataType(DataType<?> dataType) {
-            this.dataType = dataType;
             return this;
         }
 
@@ -1073,11 +1175,11 @@ public class MDBStore implements TxEngine {
 
     public static class LockTimeoutException extends LmdbException {
 
-        public LockTimeoutException(String message) {
+        LockTimeoutException(String message) {
             super(message);
         }
 
-        public LockTimeoutException(String message, Throwable cause) {
+        LockTimeoutException(String message, Throwable cause) {
             super(message, cause);
         }
 
@@ -1085,12 +1187,39 @@ public class MDBStore implements TxEngine {
 
     public static class StoreInterruptedException extends LmdbException {
 
-        public StoreInterruptedException(String message) {
+        StoreInterruptedException(String message) {
             super(message);
         }
 
-        public StoreInterruptedException(String message, InterruptedException cause) {
+        StoreInterruptedException(String message, InterruptedException cause) {
             super(message, cause);
+        }
+
+    }
+
+    public static class FileLockedException extends LmdbException {
+
+        FileLockedException(String message) {
+            super(message);
+        }
+
+        FileLockedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+
+    }
+
+    public static class SavepointInvalidException extends LmdbException {
+
+        private final long savepointId;
+
+        SavepointInvalidException(long savepointId) {
+            super("Invalid savepoint "+ savepointId);
+            this.savepointId = savepointId;
+        }
+
+        public long getSavepointId() {
+            return this.savepointId;
         }
 
     }

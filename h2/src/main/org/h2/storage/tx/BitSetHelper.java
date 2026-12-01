@@ -3,12 +3,12 @@
  * and the EPL 1.0 (https://h2database.com/html/license.html).
  * Initial Developer: H2 Group
  */
-package org.h2.mvstore.tx;
+package org.h2.storage.tx;
 
 import java.util.Arrays;
 
 /**
- * Class BitSetHelper provides very limited functionality of BitSet used by TransactionStore.
+ * Class BitSetHelper provides very limited functionality of BitSet used by TxEngine.
  *
  * @author <a href="mailto:andrei.tokar@gmail.com">Andrei Tokar</a>
  */

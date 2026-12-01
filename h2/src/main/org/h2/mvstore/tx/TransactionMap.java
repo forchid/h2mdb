@@ -21,6 +21,8 @@ import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStoreException;
 import org.h2.mvstore.RootReference;
 import org.h2.mvstore.type.DataType;
+import org.h2.storage.tx.BitSetHelper;
+import org.h2.storage.tx.VersionedBitSet;
 import org.h2.value.VersionedValue;
 
 import static org.h2.value.VersionedValue.NO_OPERATION_ID;

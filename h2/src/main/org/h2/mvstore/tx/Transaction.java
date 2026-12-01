@@ -17,9 +17,10 @@ import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.RootReference;
 import org.h2.mvstore.type.DataType;
-import org.h2.storage.RollbackListener;
+import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.StoreMap;
-import org.h2.storage.Tx;
+import org.h2.storage.tx.Tx;
+import org.h2.storage.tx.VersionedBitSet;
 import org.h2.value.VersionedValue;
 
 /**

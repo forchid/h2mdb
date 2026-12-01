@@ -6,7 +6,7 @@
 package org.h2.mvstore.tx;
 
 import org.h2.mvstore.MVMap;
-import org.h2.storage.RollbackListener;
+import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.StoreMap;
 import org.h2.value.VersionedValue;
 

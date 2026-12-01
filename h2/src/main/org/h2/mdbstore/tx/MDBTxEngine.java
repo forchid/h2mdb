@@ -1,0 +1,400 @@
+/*
+ * Copyright 2004-2026 H2 Group. Multiple-Licensed under the MPL 2.0,
+ * and the EPL 1.0 (https://h2database.com/html/license.html).
+ * Initial Developer: H2 Group
+ */
+package org.h2.mdbstore.tx;
+
+import org.h2.api.ErrorCode;
+import org.h2.engine.IsolationLevel;
+import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBStore;
+import org.h2.message.DbException;
+import org.h2.mvstore.DataUtils;
+import org.h2.mvstore.type.DataType;
+import org.h2.mvstore.type.MetaType;
+import org.h2.mvstore.type.ObjectDataType;
+import org.h2.mvstore.type.StringDataType;
+import org.h2.storage.tx.RollbackListener;
+import org.h2.storage.tx.Tx;
+import org.h2.storage.tx.TxEngine;
+import org.h2.storage.tx.VersionedBitSet;
+import org.lmdbjava.LmdbException;
+
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
+/**
+ * A store that supports concurrent MVCC read-committed transactions.
+ */
+public class MDBTxEngine implements TxEngine {
+
+    private static final int OPEN = 0;
+    private static final int INITIALIZING = 1;
+    private static final int READY = 2;
+    private static final int CLOSING = 3;
+    private static final int CLOSED = 4;
+
+    private static final String TYPE_REGISTRY_NAME = "_";
+
+    private final AtomicInteger state = new AtomicInteger(OPEN);
+
+    /**
+     * The store.
+     */
+    final MDBStore store;
+
+    private final DataType<?> dataType;
+
+    /**
+     * Default blocked transaction timeout
+     */
+    final int timeoutMillis;
+
+    private final MDBMap<String, DataType<?>> typeRegistry;
+
+    /**
+     * Soft limit on the number of concurrently opened transactions.
+     * Not really needed but used by some test.
+     */
+    private int maxTransactionId = MAX_OPEN_TRANSACTIONS;
+
+    /**
+     * This BitSet is used as vacancy indicator for transaction slots in transactions[].
+     * It provides easy way to find first unoccupied slot, and also allows for copy-on-write
+     * non-blocking updates.
+     */
+    private final AtomicReference<VersionedBitSet> openTransactions = new AtomicReference<>(new VersionedBitSet());
+
+    /**
+     * This is intended to be the source of ultimate truth about transaction being committed.
+     * Once bit is set, corresponding transaction is logically committed,
+     * although it might be plenty of "uncommitted" entries in various maps .
+     * Nevertheless, all of those should be considered by other transactions as committed.
+     */
+    final AtomicReference<VersionedBitSet> committingTransactions = new AtomicReference<>(new VersionedBitSet());
+
+    /**
+     * Array holding all open transaction objects.
+     * Position in array is "transaction id".
+     * VolatileReferenceArray would do the job here, but there is no such thing in Java yet
+     */
+    private final AtomicReferenceArray<MDBTx> transactions = new AtomicReferenceArray<>(MAX_OPEN_TRANSACTIONS + 1);
+
+    /**
+     * Create a new transaction engine.
+     *
+     * @param store the store
+     */
+    public MDBTxEngine(MDBStore store) {
+        this(store, new ObjectDataType());
+    }
+
+    public MDBTxEngine(MDBStore store, DataType<?> dataType) {
+        this(store, new MetaType<>(null, null), dataType, 0);
+    }
+
+    /**
+     * Create a new transaction engine.
+     * @param store the store
+     * @param metaDataType the data type for type registry map values
+     * @param dataType default data type for map keys and values
+     * @param timeoutMillis lock acquisition timeout in milliseconds, 0 means no wait
+     */
+    public MDBTxEngine(MDBStore store, MetaType<?> metaDataType, DataType<?> dataType, int timeoutMillis) {
+        this.store = store;
+        this.dataType = dataType;
+        this.timeoutMillis = timeoutMillis;
+        this.typeRegistry = openTypeRegistry(store, metaDataType);
+    }
+
+    private static MDBMap<String, DataType<?>> openTypeRegistry(MDBStore store, MetaType<?> metaDataType) {
+        MDBMap.Builder<String, DataType<?>> builder = new MDBMap.Builder<String, DataType<?>>()
+                                                .keyType(StringDataType.INSTANCE)
+                                                .valueType(metaDataType);
+        return store.openMap(TYPE_REGISTRY_NAME, builder);
+    }
+
+    @Override
+    public void init(RollbackListener listener) {
+        this.state.compareAndSet(OPEN, READY);
+    }
+
+    @Override
+    public boolean hasMap(String name) {
+        return this.store.hasMap(name);
+    }
+
+    @Override
+    public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
+        return this.store.openMap(name, new TxMapBuilder<K, V>(this.typeRegistry, this.dataType)
+                .keyType(keyType).valueType(valueType));
+    }
+
+    @Override
+    public void setMaxTransactionId(int max) {
+        DataUtils.checkArgument(max <= MAX_OPEN_TRANSACTIONS,
+                "Concurrent transactions limit is too high: {0}", max);
+        this.maxTransactionId = max;
+    }
+
+    /**
+     * Begin a new transaction.
+     *
+     * @return the transaction
+     */
+    @Override
+    public MDBTx begin() {
+        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.READ_COMMITTED);
+    }
+
+    /**
+     * Begin a new transaction.
+     * @param listener to be notified in case of a rollback
+     * @param timeoutMillis to wait for a blocking transaction
+     * @param ownerId of the owner (Session?) to be reported by getBlockerId
+     * @param isolationLevel of new transaction
+     * @return the transaction
+     */
+     @Override
+     public MDBTx begin(RollbackListener listener, int timeoutMillis, int ownerId,
+                        IsolationLevel isolationLevel) {
+        int transactionId;
+        long sequenceNo;
+        boolean success;
+        do {
+            VersionedBitSet original = this.openTransactions.get();
+            transactionId = original.nextClearBit(1);
+            assert !original.get(transactionId);
+            if (transactionId > this.maxTransactionId) {
+                String m = "There are "+ (transactionId - 1) + " open transactions";
+                throw new LmdbException(m);
+            }
+            assert !original.get(transactionId);
+            VersionedBitSet clone = new VersionedBitSet(original, transactionId);
+            sequenceNo = clone.getVersion();
+            success = this.openTransactions.compareAndSet(original, clone);
+        } while(!success);
+
+        boolean failed = true;
+        try {
+            assert !this.committingTransactions.get().get(transactionId);
+            MDBTx tx = new MDBTx(this, transactionId, sequenceNo,
+                    Tx.STATUS_OPEN, timeoutMillis, ownerId, isolationLevel, listener);
+
+            assert this.transactions.get(transactionId) == null;
+            this.transactions.set(transactionId, tx);
+            this.store.begin(tx.isReadOnly());
+            failed = false;
+
+            return tx;
+        } finally {
+            if (failed) releaseTransactionSlot(transactionId);
+        }
+    }
+
+    /**
+     * Checks if transaction is completely closed - status set to CLOSED,
+     * corresponding bit in open and committing bit sets cleared, transaction slot emptied.
+     * That also means that all uncommitted entries from this transaction, has been re-written as committed.
+     * @param transactionId to check
+     * @return true if transaction is completely closed, false otherwise
+     */
+    boolean isTransactionClosed(int transactionId) {
+        return !this.openTransactions.get().get(transactionId);
+    }
+
+    public void closeImmediately() {
+        this.state.set(CLOSED);
+    }
+
+    /**
+     * Close the transaction engine.
+     */
+    @Override
+    public void close() {
+        int storeState;
+        while ((storeState = this.state.get()) <= READY) {
+            if (this.state.compareAndSet(storeState, CLOSING)) {
+                this.store.commit();
+                this.state.set(CLOSED);
+            }
+        }
+    }
+
+    /**
+     * Commit a transaction.
+     * @param t transaction to commit
+     */
+    void commit(MDBTx t) {
+        if (this.store.isClosed()) {
+            return;
+        }
+
+        this.store.commit();
+        t.notifyAllWaitingTransactions();
+    }
+
+    /**
+     * Rollback a transaction.
+     * @param t transaction to rollback
+     */
+    void rollback(MDBTx t) {
+        this.store.rollback();
+        t.notifyAllWaitingTransactions();
+    }
+
+    /**
+     * End this transaction. Change status to CLOSED and vacate transaction slot.
+     *
+     * @param t the transaction
+     */
+    void endTransaction(MDBTx t) {
+        int txId = t.transactionId;
+        assert !this.committingTransactions.get().get(txId);
+        t.closeIt();
+        releaseTransactionSlot(txId);
+    }
+
+    void releaseTransactionSlot(int txId) {
+        this.transactions.set(txId, null);
+        boolean success;
+        do {
+            VersionedBitSet original = this.openTransactions.get();
+            assert original.get(txId);
+            VersionedBitSet clone = new VersionedBitSet(original, txId);
+            success = this.openTransactions.compareAndSet(original, clone);
+        } while(!success);
+    }
+
+    long setSavepoint() {
+        return this.store.setSavepoint();
+    }
+
+    void rollbackToSavepoint(long savepointId) {
+        try {
+            this.store.rollbackToSavepoint(savepointId);
+        } catch (MDBStore.SavepointInvalidException e) {
+            String s = "savepoint#"+ e.getSavepointId();
+            throw DbException.get(ErrorCode.SAVEPOINT_IS_INVALID_1, s);
+        }
+    }
+
+    boolean hasChanges() {
+        return this.store.isDirty();
+    }
+
+    static final class TxMapBuilder<K,V> extends MDBMap.Builder<K,V> {
+
+        private final MDBMap<String, DataType<?>> typeRegistry;
+        @SuppressWarnings("rawtypes")
+        private final DataType defaultDataType;
+
+        TxMapBuilder(MDBMap<String, DataType<?>> typeRegistry, DataType<?> defaultDataType) {
+            this.typeRegistry = typeRegistry;
+            this.defaultDataType = defaultDataType;
+        }
+
+        private void registerDataType(DataType<?> dataType) {
+            String key = getDataTypeRegistrationKey(dataType);
+            typeRegistry.putIfAbsent(key, dataType);
+        }
+
+        static String getDataTypeRegistrationKey(DataType<?> dataType) {
+            return Integer.toHexString(Objects.hashCode(dataType));
+        }
+
+        @SuppressWarnings("unchecked")
+        @Override
+        public MDBMap<K,V> create(MDBStore store, Map<String, Object> config) {
+            DataType<K> keyType = getKeyType();
+            if (keyType == null) {
+                String keyTypeKey = (String) config.remove("key");
+                if (keyTypeKey != null) {
+                    keyType = (DataType<K>)typeRegistry.get(keyTypeKey);
+                    if (keyType == null) {
+                        String m = "Data type with hash "+ keyTypeKey + " can not be found";
+                        throw new LmdbException(m);
+                    }
+                    setKeyType(keyType);
+                }
+            } else {
+                registerDataType(keyType);
+            }
+
+            DataType<V> valueType = getValueType();
+            if (valueType == null) {
+                String valueTypeKey = (String) config.remove("val");
+                if (valueTypeKey != null) {
+                    valueType = (DataType<V>)typeRegistry.get(valueTypeKey);
+                    if (valueType == null) {
+                        String m = "Data type with hash "+ valueTypeKey + " can not be found";
+                        throw new LmdbException(m);
+                    }
+                    setValueType(valueType);
+                }
+            } else {
+                registerDataType(valueType);
+            }
+
+            if (getKeyType() == null) {
+                setKeyType(defaultDataType);
+                registerDataType(getKeyType());
+            }
+            if (getValueType() == null) {
+                setValueType(defaultDataType);
+                registerDataType(getValueType());
+            }
+
+            config.put("store", store);
+            config.put("key", getKeyType());
+            config.put("val", getValueType());
+            return create(config);
+        }
+
+        @Override
+        protected MDBMap<K,V> create(Map<String,Object> config) {
+            if ("rtree".equals(config.get("type"))) {
+                throw new UnsupportedOperationException();
+            }
+            return new TMVMap<>(config, getKeyType(), getValueType());
+        }
+
+        private static final class TMVMap<K,V> extends MDBMap<K,V> {
+            private final String type;
+
+            TMVMap(Map<String, Object> config, DataType<K> keyType, DataType<V> valueType) {
+                super(config, keyType, valueType);
+                type = (String)config.get("type");
+            }
+
+            private TMVMap(MDBMap<K, V> source) {
+                super(source);
+                type = source.getType();
+            }
+
+            @Override
+            protected MDBMap<K, V> cloneIt() {
+                return new TMVMap<>(this);
+            }
+
+            @Override
+            public String getType() {
+                return type;
+            }
+
+            @Override
+            protected String asString(String name) {
+                StringBuilder buff = new StringBuilder();
+                buff.append(super.asString(name));
+                DataUtils.appendMap(buff, "key", getDataTypeRegistrationKey(getKeyType()));
+                DataUtils.appendMap(buff, "val", getDataTypeRegistrationKey(getValueType()));
+                return buff.toString();
+            }
+        }
+    }
+
+}

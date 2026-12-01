@@ -77,9 +77,72 @@ public class TestMDBStore extends TestBase {
         testIterateReverse();
         testCloseTwice();
         testSimple();
+        testSavepoint(0);
+        testSavepoint(1);
+        testSavepoint(10);
 
         // longer running tests
         testLargerThan2G();
+    }
+
+    private void testSavepoint(int level) {
+        try (MDBStore store = MDBStore.open()) {
+            int v = 2;
+            Map<Integer, Integer> map = store.openMap("test");
+            map.put(1, 2);
+            long sp = store.setSavepoint();
+            int i = 0;
+            do {
+                assertEquals((Integer) v, map.get(1));
+                map.put(1, ++v);
+                assertEquals((Integer) v, map.get(1));
+                store.setSavepoint();
+            } while (i++ < level);
+            store.rollbackToSavepoint(sp);
+            assertEquals((Integer) 2, map.get(1), "(level "+ level + ")");
+            store.rollback();
+        }
+
+        try (MDBStore store = MDBStore.open()) {
+            int v = 2;
+            Map<Integer, Integer> map = store.openMap("test");
+            map.put(1, 2);
+            store.setSavepoint();
+            int i = 0;
+            do {
+                assertEquals((Integer) v, map.get(1));
+                map.put(1, ++v);
+                assertEquals((Integer) v, map.get(1));
+                store.setSavepoint();
+            } while (i++ < level);
+            store.commit();
+            assertEquals((Integer) v, map.get(1));
+        }
+    }
+
+    private void testSimpleSavepoint() {
+        try (MDBStore store = MDBStore.open()) {
+            Map<Integer, Integer> map = store.openMap("test");
+            map.put(1, 2);
+            long sp = store.setSavepoint();
+            assertEquals((Integer) 2, map.get(1));
+            map.put(1, 3);
+            assertEquals((Integer) 3, map.get(1));
+            store.rollbackToSavepoint(sp);
+            assertEquals((Integer) 2, map.get(1));
+            store.rollback();
+        }
+
+        try (MDBStore store = MDBStore.open()) {
+            Map<Integer, Integer> map = store.openMap("test");
+            map.put(1, 2);
+            store.setSavepoint();
+            assertEquals((Integer) 2, map.get(1));
+            map.put(1, 3);
+            assertEquals((Integer) 3, map.get(1));
+            store.commit();
+            assertEquals((Integer) 3, map.get(1));
+        }
     }
 
     private void testRemoveMapCommit() {

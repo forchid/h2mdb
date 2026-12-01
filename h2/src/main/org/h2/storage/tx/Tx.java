@@ -4,9 +4,10 @@
  * Initial Developer: H2 Group
  */
 
-package org.h2.storage;
+package org.h2.storage.tx;
 
 import org.h2.engine.IsolationLevel;
+import org.h2.storage.StoreMap;
 import org.h2.value.VersionedValue;
 
 import java.util.HashSet;
@@ -136,5 +137,9 @@ public interface Tx {
      * @param timeoutMillis the new lock timeout in milliseconds
      */
     void setTimeoutMillis(int timeoutMillis);
+
+    default boolean isReadOnly() {
+        return false;
+    }
 
 }

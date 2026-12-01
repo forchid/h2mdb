@@ -27,10 +27,10 @@ import org.h2.mvstore.type.LongDataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
-import org.h2.storage.RollbackListener;
-import org.h2.storage.TxEngine;
+import org.h2.storage.tx.RollbackListener;
+import org.h2.storage.tx.TxEngine;
+import org.h2.storage.tx.VersionedBitSet;
 import org.h2.util.StringUtils;
-import org.h2.util.Utils;
 import org.h2.value.VersionedValue;
 
 import static org.h2.value.VersionedValue.NO_ENTRY_ID;
@@ -126,11 +126,6 @@ public class TransactionStore implements TxEngine {
     private static final char UNDO_LOG_OPEN = '.';
 
     /**
-     * Hard limit on the number of concurrently opened transactions
-     */
-    private static final int MAX_OPEN_TRANSACTIONS = Utils.getProperty("h2.maxOpenTransactions", 255);
-
-    /**
      * Generate a string used to name undo log map for a specific transaction.
      * This name will contain transaction id.
      *
@@ -191,8 +186,9 @@ public class TransactionStore implements TxEngine {
      * Initialize the store without any RollbackListener.
      * @see #init(RollbackListener)
      */
+    @Override
     public void init() {
-        init(ROLLBACK_LISTENER_NONE);
+        init(RollbackListener.NONE);
     }
 
     /**
@@ -202,6 +198,7 @@ public class TransactionStore implements TxEngine {
      *
      * @param listener to notify about transaction rollback
      */
+    @Override
     public void init(RollbackListener listener) {
         if (state.compareAndSet(OPEN, INITIALIZING)) {
             List<Transaction> leftoverTransactions = new ArrayList<>();
@@ -324,6 +321,7 @@ public class TransactionStore implements TxEngine {
      *
      * @param max the maximum id
      */
+    @Override
     public void setMaxTransactionId(int max) {
         DataUtils.checkArgument(max <= MAX_OPEN_TRANSACTIONS,
                 "Concurrent transactions limit is too high: {0}", max);
@@ -459,8 +457,9 @@ public class TransactionStore implements TxEngine {
      *
      * @return the transaction
      */
+    @Override
     public Transaction begin() {
-        return begin(ROLLBACK_LISTENER_NONE, timeoutMillis, 0, IsolationLevel.READ_COMMITTED);
+        return begin(RollbackListener.NONE, timeoutMillis, 0, IsolationLevel.READ_COMMITTED);
     }
 
     /**
@@ -471,6 +470,7 @@ public class TransactionStore implements TxEngine {
      * @param isolationLevel of new transaction
      * @return the transaction
      */
+    @Override
     public Transaction begin(RollbackListener listener, int timeoutMillis, int ownerId,
             IsolationLevel isolationLevel) {
         return registerTransaction(0, Transaction.STATUS_OPEN, null, 0,
@@ -928,8 +928,6 @@ public class TransactionStore implements TxEngine {
             this.value = value;
         }
     }
-
-    private static final RollbackListener ROLLBACK_LISTENER_NONE = (map, key, existingValue, restoredValue) -> {};
 
     private static final class TxMapBuilder<K,V> extends MVMap.Builder<K,V> {
 
