@@ -844,7 +844,7 @@ public class MDBStore implements AutoCloseable {
 
     /**
      * Close the file and the store, must wait all txn finished.
-     * Commit the active txn if it's in the current thread.
+     * Rollback the active txn if it's in the current thread.
      */
     @Override
     public void close() {
@@ -852,7 +852,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Close the store. Pending changes are persisted. Commit the active txn
+     * Close the store. Pending changes are persisted. Rollback the active txn
      * if it's in the current thread.
      *
      * <p>
@@ -877,9 +877,9 @@ public class MDBStore implements AutoCloseable {
     }
 
     private void closeStore(boolean normalShutdown, int allowedCompactionTime) {
-        // Handling the active txn if it's in the current thread.
-        if (normalShutdown) commit();
-        else rollback();
+        // Rollback the active transaction if it's in the current thread for closing
+        // this store and data consistency.
+        rollback();
 
         // Try to do close.
         while (!isClosed(true)) {
@@ -906,7 +906,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     private void doCloseStore(boolean normalShutdown, int allowedCompactionTime) {
-        // Wait all active txn finished.
+        // Wait all active transactions finished.
         while (!this.txnCounter.compareAndSet(0, Long.MIN_VALUE)) {
             LockSupport.park(this);
         }

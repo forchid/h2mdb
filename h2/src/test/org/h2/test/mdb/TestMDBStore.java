@@ -1206,6 +1206,7 @@ public class TestMDBStore extends TestBase {
             for (int i = 1; i < 3; i++) {
                 assertEquals("hello " + i, m.get(i));
             }
+            s.commit();
         }
 
         try (MDBStore s = MDBStore.open(fileName)) {
