@@ -220,7 +220,13 @@ public class Build extends BuildBase {
                 File.pathSeparator + "ext/lucene-queryparser-" + LUCENE_VERSION + ".jar" +
                 File.pathSeparator + "ext/org.osgi.core-" + OSGI_VERSION + ".jar" +
                 File.pathSeparator + "ext/org.osgi.service.jdbc-" + OSGI_JDBC_VERSION + ".jar" +
-                File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar");
+                File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar" +
+                File.pathSeparator + "ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING +".jar");
 
         files = files("src/main").
             exclude("*.MF").
@@ -669,7 +675,13 @@ public class Build extends BuildBase {
                 File.pathSeparator + "ext/lucene-queryparser-" + LUCENE_VERSION + ".jar" +
                 File.pathSeparator + "ext/org.osgi.core-" + OSGI_VERSION + ".jar" +
                 File.pathSeparator + "ext/org.osgi.service.jdbc-" + OSGI_JDBC_VERSION + ".jar" +
-                File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar");
+                File.pathSeparator + "ext/jts-core-" + JTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar" +
+                File.pathSeparator + "ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + ".jar" +
+                File.pathSeparator + "ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING + ".jar");
     }
 
     /**
