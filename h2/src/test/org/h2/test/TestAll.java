@@ -115,7 +115,9 @@ import org.h2.test.jdbcx.TestConnectionPool;
 import org.h2.test.jdbcx.TestDataSource;
 import org.h2.test.jdbcx.TestXA;
 import org.h2.test.jdbcx.TestXASimple;
-import org.h2.test.mdb.TestMDBStore;
+import org.h2.test.mdb.db.TestMDBIndex;
+import org.h2.test.mdb.store.TestMDBStore;
+import org.h2.test.mdb.store.TestMDBTxIsolation;
 import org.h2.test.mvcc.TestMvcc1;
 import org.h2.test.mvcc.TestMvcc2;
 import org.h2.test.mvcc.TestMvcc3;
@@ -683,6 +685,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         // test utilities
         big = !ci;
         testUtils();
+        testMDB();
         big = false;
 
         // lazy
@@ -695,6 +698,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         memory = false;
         test();
         testAdditional();
+        testMDB();
 
         networked = true;
 
@@ -763,6 +767,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         test();
         testAdditional();
         testUtils();
+        testMDB();
 
         test();
         // testUnit();
@@ -982,7 +987,6 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         addTest(new TestDataUtils());
         addTest(new TestFreeSpace());
         addTest(new TestKillProcessWhileWriting());
-        addTest(new TestMDBStore());
         addTest(new TestMVRTree());
         addTest(new TestMVStore());
         addTest(new TestMVStoreBenchmark());
@@ -1041,6 +1045,23 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         addTest(new TestStringCache());
         addTest(new TestValueMemory());
         addTest(new TestAuthentication());
+
+        runAddedTests(1);
+    }
+
+    /**
+     * Run tests for MDB.
+     */
+    private void testMDB() {
+        System.out.println();
+        System.out.println("Test MDB (" + Utils.getMemoryUsed() + " KB used)");
+
+        // mdb store
+        addTest(new TestMDBStore());
+        addTest(new TestMDBTxIsolation());
+
+        // mdb db
+        addTest(new TestMDBIndex());
 
         runAddedTests(1);
     }

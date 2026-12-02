@@ -81,7 +81,11 @@ public final class Engine {
                             fileName = null;
                         }
                     } else {
-                        fileName = name + Constants.SUFFIX_MV_FILE;
+                        if (Utils.parseBoolean(ci.getProperty("MDB_STORE"))) {
+                            fileName = name + Constants.SUFFIX_MDB_FILE;
+                        } else {
+                            fileName = name + Constants.SUFFIX_MV_FILE;
+                        }
                         if (!FileUtils.exists(fileName)) {
                             throwNotFound(ifExists, forbidCreation, name);
                             fileName = null;

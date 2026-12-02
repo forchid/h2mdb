@@ -137,7 +137,6 @@ public class ConnectionInfo implements Cloneable {
                 "PASSWORD", "PASSWORD_HASH", //
                 "RECOVER_TEST", //
                 "USER", //
-                "MDB_STORE", //
         };
         HashSet<String> set = new HashSet<>(128);
         set.addAll(SetTypes.getTypes());
@@ -462,7 +461,7 @@ public class ConnectionInfo implements Cloneable {
                 // but we consider it absolute
                 throw DbException.get(ErrorCode.URL_RELATIVE_TO_CWD, originalURL);
             }
-            String suffix = getProperty("MDB_STORE", false)?
+            String suffix = Utils.parseBoolean(getProperty("MDB_STORE"))?
                     Constants.SUFFIX_MDB_FILE: Constants.SUFFIX_MV_FILE;
             String n = FileUtils.toRealPath(name + suffix);
             String fileName = FileUtils.getName(n);

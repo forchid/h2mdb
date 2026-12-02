@@ -15,6 +15,7 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
+import org.h2.result.SearchRow;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
 import org.h2.storage.tx.TxEngine;
@@ -285,6 +286,10 @@ public class MDBTxEngine implements TxEngine {
 
     boolean hasChanges() {
         return this.store.isDirty();
+    }
+
+    <K, V> void removeMap(MDBMap<K, V> map) {
+        this.store.removeMap(map);
     }
 
     static final class TxMapBuilder<K,V> extends MDBMap.Builder<K,V> {

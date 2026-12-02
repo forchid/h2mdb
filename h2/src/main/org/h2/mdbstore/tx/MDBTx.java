@@ -1,6 +1,9 @@
 package org.h2.mdbstore.tx;
 
 import org.h2.engine.IsolationLevel;
+import org.h2.mdbstore.MDBMap;
+import org.h2.mvstore.type.DataType;
+import org.h2.result.SearchRow;
 import org.h2.storage.StoreMap;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
@@ -248,6 +251,11 @@ public class MDBTx implements Tx {
                 timeoutMillis : this.txEngine.timeoutMillis;
     }
 
+    @Override
+    public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
+        return this.txEngine.openMap(name, keyType, valueType);
+    }
+
     void notifyAllWaitingTransactions() {
         if (this.notificationRequested) {
             synchronized (this) {
@@ -366,6 +374,10 @@ public class MDBTx implements Tx {
     private static String getStatusName(int status) {
         return status >= 0 && status < STATUS_NAMES.length ?
                 STATUS_NAMES[status] : "UNKNOWN_STATUS_" + status;
+    }
+
+    public <K, V> void removeMap(MDBMap<K, V> map) {
+        this.txEngine.removeMap(map);
     }
 
 }

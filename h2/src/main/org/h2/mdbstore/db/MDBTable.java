@@ -5,46 +5,55 @@
  */
 package org.h2.mdbstore.db;
 
+import org.h2.api.DatabaseEventListener;
+import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
+import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
+import org.h2.index.Cursor;
 import org.h2.index.Index;
 import org.h2.index.IndexType;
 import org.h2.mdbstore.tx.MDBTx;
 import org.h2.mdbstore.tx.MDBTxEngine;
 import org.h2.message.DbException;
-import org.h2.message.Trace;
+import org.h2.mode.DefaultNullOrdering;
 import org.h2.result.Row;
-import org.h2.storage.tx.Tx;
+import org.h2.result.SearchRow;
+import org.h2.result.SortOrder;
 import org.h2.storage.db.StoreTable;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableType;
+import org.h2.util.Utils;
 import org.h2.value.DataType;
+import org.lmdbjava.LmdbException;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * A table stored in a MDBStore.
+ * A lock-free table stored in a MDBStore.
  */
 public class MDBTable extends StoreTable {
 
-    private final Trace traceLock;
     private final AtomicInteger changesUntilAnalyze;
     private int nextAnalyze;
-    private final MDBEngine store;
+    private final MDBStoreEngine store;
     private final MDBTxEngine txEngine;
 
     private final MDBPrimaryIndex primaryIndex;
     private final List<Index> indexes;
+    private final AtomicLong lastModificationId = new AtomicLong();
 
     /**
      * Whether the table contains a CLOB or BLOB.
      */
     private final boolean containsLargeObject;
 
-    public MDBTable(CreateTableData data, MDBEngine store) {
+    public MDBTable(CreateTableData data, MDBStoreEngine store) {
         super(data);
 
         boolean b = false;
@@ -59,7 +68,6 @@ public class MDBTable extends StoreTable {
         this.changesUntilAnalyze = this.nextAnalyze <= 0 ? null : new AtomicInteger(this.nextAnalyze);
         this.store = store;
         this.txEngine = store.getTransactionStore();
-        this.traceLock = super.database.getTrace(Trace.LOCK);
 
         this.primaryIndex = new MDBPrimaryIndex(super.database, this, getId(),
                 IndexColumn.wrap(getColumns()), IndexType.createScan(true));
@@ -80,7 +88,12 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
-    protected Tx getTransactionBegin() {
+    public Row getRow(SessionLocal session, long key) {
+        return this.primaryIndex.getRow(session, key);
+    }
+
+    @Override
+    protected MDBTx getTransactionBegin() {
         return this.txEngine.begin();
     }
 
@@ -92,17 +105,84 @@ public class MDBTable extends StoreTable {
     @Override
     public Index addIndex(SessionLocal session, String indexName, int indexId, IndexColumn[] cols,
                           int uniqueColumnCount, IndexType indexType, boolean create, String indexComment) {
-        return null;
+        cols = prepareColumns(super.database, cols, indexType);
+        boolean isSessionTemporary = isTemporary() && !isGlobalTemporary();
+        if (!isSessionTemporary) {
+            super.database.lockMeta(session);
+        }
+        MDBIndex<?,?> index;
+        int mainIndexColumn = this.primaryIndex.getMainIndexColumn() != SearchRow.ROWID_INDEX
+                                ? SearchRow.ROWID_INDEX : getMainIndexColumn(indexType, cols);
+        if (database.isStarting()) {
+            // if index does exist as a separate map it can't be a delegate
+            if (this.txEngine.hasMap("index." + indexId)) {
+                // we can not reuse primary index
+                mainIndexColumn = SearchRow.ROWID_INDEX;
+            }
+        } else if (primaryIndex.getRowCountMax() != 0) {
+            mainIndexColumn = SearchRow.ROWID_INDEX;
+        }
+
+        if (mainIndexColumn != SearchRow.ROWID_INDEX) {
+            this.primaryIndex.setMainIndexColumn(mainIndexColumn);
+            index = new MDBDelegateIndex(this, indexId, indexName, this.primaryIndex, indexType);
+        } else if (indexType.isSpatial()) {
+            index = new MDBSpatialIndex(session.getDatabase(), this, indexId,
+                    indexName, cols, uniqueColumnCount, indexType);
+        } else {
+            index = new MDBSecondaryIndex(session.getDatabase(), this, indexId,
+                    indexName, cols, uniqueColumnCount, indexType);
+        }
+        if (index.needRebuild()) {
+            rebuildIndex(session, index, indexName);
+        }
+        index.setTemporary(isTemporary());
+        if (getId() != 0 && index.getCreateSQL() != null) {
+            index.setComment(indexComment);
+            if (isSessionTemporary) {
+                session.addLocalTempTableIndex(index);
+            } else {
+                super.database.addSchemaObject(session, index);
+            }
+        }
+        this.indexes.add(index);
+        setModified();
+        return index;
     }
 
     @Override
     public void removeRow(SessionLocal session, Row row) {
-
+        MDBTx t = (MDBTx)session.getTransaction();
+        long savepoint = t.setSavepoint();
+        try {
+            for (int i = indexes.size() - 1; i >= 0; i--) {
+                Index index = indexes.get(i);
+                index.remove(session, row);
+            }
+        } catch (Throwable e) {
+            try {
+                t.rollbackToSavepoint(savepoint);
+            } catch (Throwable nested) {
+                e.addSuppressed(nested);
+            }
+            throw DbException.convert(e);
+        }
+        session.registerTableAsUpdated(this);
+        analyzeIfRequired(session);
     }
 
     @Override
     public long truncate(SessionLocal session) {
-        return 0;
+        long result = getRowCountApproximation(session);
+        for (int i = this.indexes.size() - 1; i >= 0; i--) {
+            Index index = this.indexes.get(i);
+            index.truncate(session);
+        }
+        syncLastModificationIdWithDatabase();
+        if (this.changesUntilAnalyze != null) {
+            this.changesUntilAnalyze.set(this.nextAnalyze);
+        }
+        return result;
     }
 
     @Override
@@ -126,53 +206,94 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
-    public void checkSupportAlter() {
+    public void updateRow(SessionLocal session, Row oldRow, Row newRow) {
+        newRow.setKey(oldRow.getKey());
+        MDBTx t = (MDBTx)session.getTransaction();
+        long savepoint = t.setSavepoint();
+        try {
+            for (Index index : this.indexes) {
+                index.update(session, oldRow, newRow);
+            }
+        } catch (Throwable e) {
+            try {
+                t.rollbackToSavepoint(savepoint);
+            } catch (Throwable nested) {
+                e.addSuppressed(nested);
+            }
+            throw DbException.convert(e);
+        }
+        session.registerTableAsUpdated(this);
+        analyzeIfRequired(session);
+    }
 
+    @Override
+    public void checkSupportAlter() {
+        // ok
     }
 
     @Override
     public TableType getTableType() {
-        return null;
+        return TableType.TABLE;
     }
 
     @Override
     public Index getScanIndex(SessionLocal session) {
-        return null;
+        return this.primaryIndex;
     }
 
     @Override
     public List<Index> getIndexes() {
-        return List.of();
+        return this.indexes;
     }
 
     @Override
     public long getMaxDataModificationId() {
-        return 0;
+        return this.lastModificationId.get();
     }
 
     @Override
     public boolean isDeterministic() {
-        return false;
+        return true;
     }
 
     @Override
     public boolean canGetRowCount(SessionLocal session) {
-        return false;
+        return true;
     }
 
     @Override
     public boolean canDrop() {
-        return false;
+        return true;
     }
 
     @Override
     public long getRowCount(SessionLocal session) {
-        return 0;
+        return this.primaryIndex.getRowCount(session);
     }
 
     @Override
     public long getRowCountApproximation(SessionLocal session) {
-        return 0;
+        return this.primaryIndex.getRowCountApproximation(session);
+    }
+
+    private void syncLastModificationIdWithDatabase() {
+        long nextModificationDataId = super.database.getNextModificationDataId();
+        setModificationDataId(nextModificationDataId);
+    }
+
+    // Field lastModificationId can not be just a volatile, because window of opportunity
+    // between reading database's modification id and storing this value in the field
+    // could be exploited by another thread.
+    // Second thread may do the same with possibly bigger (already advanced)
+    // modification id, and when first thread finally updates the field, it will
+    // result in lastModificationId jumping back.
+    // This is, of course, unacceptable.
+    public void setModificationDataId(long nextModificationDataId) {
+        long currentId;
+        do {
+            currentId = this.lastModificationId.get();
+        } while (nextModificationDataId > currentId &&
+                !this.lastModificationId.compareAndSet(currentId, nextModificationDataId));
     }
 
     private void analyzeIfRequired(SessionLocal session) {
@@ -185,6 +306,177 @@ public class MDBTable extends StoreTable {
                 session.markTableForAnalyze(this);
             }
         }
+    }
+
+    /**
+     * Prepares columns of an index.
+     *
+     * @param database the database
+     * @param cols the index columns
+     * @param indexType the type of index
+     * @return the prepared columns with flags set
+     */
+    private static IndexColumn[] prepareColumns(Database database, IndexColumn[] cols, IndexType indexType) {
+        if (indexType.isPrimaryKey()) {
+            for (IndexColumn c : cols) {
+                Column column = c.column;
+                if (column.isNullable()) {
+                    throw DbException.get(ErrorCode.COLUMN_MUST_NOT_BE_NULLABLE_1, column.getName());
+                }
+            }
+            for (IndexColumn c : cols) {
+                c.column.setPrimaryKey(true);
+            }
+        } else if (!indexType.isSpatial()) {
+            int i = 0, l = cols.length;
+            while (i < l && (cols[i].sortType & (SortOrder.NULLS_FIRST | SortOrder.NULLS_LAST)) != 0) {
+                i++;
+            }
+            if (i != l) {
+                cols = cols.clone();
+                DefaultNullOrdering defaultNullOrdering = database.getDefaultNullOrdering();
+                for (; i < l; i++) {
+                    IndexColumn oldColumn = cols[i];
+                    int sortTypeOld = oldColumn.sortType;
+                    int sortTypeNew = defaultNullOrdering.addExplicitNullOrdering(sortTypeOld);
+                    if (sortTypeNew != sortTypeOld) {
+                        IndexColumn newColumn = new IndexColumn(oldColumn.columnName, sortTypeNew);
+                        newColumn.column = oldColumn.column;
+                        cols[i] = newColumn;
+                    }
+                }
+            }
+        }
+        return cols;
+    }
+
+    private void rebuildIndex(SessionLocal session, MDBIndex<?,?> index, String indexName) {
+        try {
+            if (!session.getDatabase().isPersistent() || index instanceof MDBSpatialIndex) {
+                // in-memory
+                rebuildIndexBuffered(session, index);
+            } else {
+                rebuildIndexBlockMerge(session, index);
+            }
+        } catch (DbException e) {
+            getSchema().freeUniqueName(indexName);
+            try {
+                index.remove(session);
+            } catch (DbException e2) {
+                // this could happen, for example on failure in the storage
+                // but if that is not the case it means
+                // there is something wrong with the database
+                this.trace.error(e2, "could not remove index");
+                throw e2;
+            }
+            throw e;
+        }
+    }
+
+    private void rebuildIndexBuffered(SessionLocal session, Index index) {
+        Index scan = getScanIndex(session);
+        long remaining = scan.getRowCount(session);
+        long total = remaining;
+        Cursor cursor = scan.find(session, null, null, false);
+        long i = 0;
+        int bufferSize = (int) Math.min(total, super.database.getMaxMemoryRows());
+        ArrayList<Row> buffer = new ArrayList<>(bufferSize);
+        String n = getName() + ':' + index.getName();
+        while (cursor.next()) {
+            Row row = cursor.get();
+            buffer.add(row);
+            super.database.setProgress(DatabaseEventListener.STATE_CREATE_INDEX, n, i++, total);
+            if (buffer.size() >= bufferSize) {
+                addRowsToIndex(session, buffer, index);
+            }
+            remaining--;
+        }
+        addRowsToIndex(session, buffer, index);
+        if (remaining != 0) {
+            throw DbException.getInternalError("rowcount remaining=" + remaining + ' ' + getName());
+        }
+    }
+
+    private void rebuildIndexBlockMerge(SessionLocal session, MDBIndex<?,?> index) {
+        // Read entries in memory, sort them, write to a new map (in sorted
+        // order); repeat (using a new map for every block of 1 MB) until all
+        // record are read. Merge all maps to the target (using merge sort;
+        // duplicates are detected in the target). For randomly ordered data,
+        // this should use relatively few write operations.
+        // A possible optimization is: change the buffer size from "row count"
+        // to "amount of memory", and buffer index keys instead of rows.
+        Index scan = getScanIndex(session);
+        long remaining = scan.getRowCount(session);
+        long total = remaining;
+        Cursor cursor = scan.find(session, null, null, false);
+        long i = 0;
+        MDBStoreEngine storeEngine = ((MDBStoreEngine)session.getDatabase().getStore());
+
+        int bufferSize = (int) Math.min(total, super.database.getMaxMemoryRows() / 2);
+        ArrayList<Row> buffer = new ArrayList<>(bufferSize);
+        String n = getName() + ':' + index.getName();
+        ArrayList<String> bufferNames = Utils.newSmallArrayList();
+        while (cursor.next()) {
+            Row row = cursor.get();
+            buffer.add(row);
+            super.database.setProgress(DatabaseEventListener.STATE_CREATE_INDEX, n, i++, total);
+            if (buffer.size() >= bufferSize) {
+                dumpBufferIntoTempMap(index, buffer, storeEngine, bufferNames);
+            }
+            remaining--;
+        }
+        if (!bufferNames.isEmpty()) {
+            dumpBufferIntoTempMap(index, buffer, storeEngine, bufferNames);
+            index.addBufferedRows(bufferNames);
+        } else {
+            addRowsToIndex(session, buffer, index);
+        }
+        if (remaining != 0) {
+            throw DbException.getInternalError("rowcount remaining=" + remaining + ' ' + getName());
+        }
+    }
+
+    private static void dumpBufferIntoTempMap(MDBIndex<?,?> index, ArrayList<Row> buffer,
+                                              MDBStoreEngine storeEngine, ArrayList<String> bufferNames) {
+        sortRows(buffer, index);
+        String mapName = storeEngine.nextTemporaryMapName();
+        index.addRowsToBuffer(buffer, mapName);
+        bufferNames.add(mapName);
+        buffer.clear();
+    }
+
+    /**
+     * Appends the specified rows to the specified index.
+     *
+     * @param session
+     *            the session
+     * @param list
+     *            the rows, list is cleared on completion
+     * @param index
+     *            the index to append to
+     */
+    private static void addRowsToIndex(SessionLocal session, ArrayList<Row> list, Index index) {
+        sortRows(list, index);
+        for (Row row : list) {
+            index.add(session, row);
+        }
+        list.clear();
+    }
+
+    /**
+     * Sorts the specified list of rows for a specified index.
+     *
+     * @param list
+     *            the list of rows
+     * @param index
+     *            the index to sort for
+     */
+    private static void sortRows(ArrayList<? extends SearchRow> list, final Index index) {
+        list.sort(index::compareRows);
+    }
+
+    DbException convertException(LmdbException e) {
+        return this.store.convertLmdbException(e);
     }
 
 }

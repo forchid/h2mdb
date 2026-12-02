@@ -6,10 +6,7 @@
 
 package org.h2.test.mdb;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.*;
 import java.util.function.Supplier;
 
 public final class Utils {
@@ -32,6 +29,16 @@ public final class Utils {
 
     public static <T> CompletableFuture<T> concSupplyAsync(Supplier<T> s) {
         return CompletableFuture.supplyAsync(s, Utils.concExecutor);
+    }
+
+    public static <V> CompletableFuture<V> concCallAsync(Callable<V> c) {
+        return concSupplyAsync(() -> {
+            try {
+                return c.call();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
     }
 
     public static CompletableFuture<Void> serlRunAsync(Runnable r) {

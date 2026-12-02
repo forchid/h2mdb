@@ -24,6 +24,7 @@ import org.h2.storage.tx.Tx;
 import org.h2.storage.db.StoreTable;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
+import org.h2.util.StringUtils;
 import org.lmdbjava.Dbi;
 import org.lmdbjava.Env;
 import org.lmdbjava.LmdbException;
@@ -35,10 +36,11 @@ import java.util.BitSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
-public class MDBEngine implements StoreEngine {
+public class MDBStoreEngine implements StoreEngine {
 
     private final String fileName;
 
@@ -46,8 +48,9 @@ public class MDBEngine implements StoreEngine {
      * The store.
      */
     private final MDBStore mdbStore;
-
     private final MDBTxEngine txEngine;
+
+    private final AtomicInteger temporaryMapId = new AtomicInteger();
 
     /**
      * The map of open tables.
@@ -55,7 +58,7 @@ public class MDBEngine implements StoreEngine {
      */
     private final ConcurrentMap<String, MDBTable> tableMap = new ConcurrentHashMap<>();
 
-    public MDBEngine(Database db) {
+    public MDBStoreEngine(Database db) {
         String dbPath = db.getDatabasePath();
         MDBStore.Builder builder = new MDBStore.Builder();
         if (dbPath != null) {
@@ -94,6 +97,10 @@ public class MDBEngine implements StoreEngine {
     @Override
     public void init(RollbackListener listener) {
         // noop in LMDB
+    }
+
+    public MDBStore getMdbStore() {
+        return this.mdbStore;
     }
 
     @Override
@@ -156,7 +163,7 @@ public class MDBEngine implements StoreEngine {
 
     @Override
     public void endLeftoverTransactions() {
-        throw new UnsupportedOperationException();
+        // ok in LMDB
     }
 
     @Override
@@ -178,7 +185,18 @@ public class MDBEngine implements StoreEngine {
 
     @Override
     public void removeTemporaryMaps(BitSet objectIds) {
-        throw new UnsupportedOperationException();
+        MDBStore store = this.mdbStore;
+        for (String name : store.getMapNames()) {
+            if (name.startsWith("temp.")) {
+                store.removeMap(name);
+            } else if (name.startsWith("table.") || name.startsWith("index.")) {
+                int start = name.indexOf('.') + 1;
+                int id = StringUtils.parseUInt31(name, start, name.length());
+                if (!objectIds.get(id)) {
+                    store.removeMap(name);
+                }
+            }
+        }
     }
 
     @Override
@@ -264,6 +282,15 @@ public class MDBEngine implements StoreEngine {
     @Override
     public void setCacheSize(int kb) {
 
+    }
+
+    /**
+     * Get the name of the next available temporary map.
+     *
+     * @return the map name
+     */
+    public String nextTemporaryMapName() {
+        return "temp." + this.temporaryMapId.getAndIncrement();
     }
 
     /**

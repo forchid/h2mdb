@@ -7,6 +7,7 @@
 package org.h2.mdbstore;
 
 import org.h2.engine.Constants;
+import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.type.*;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
@@ -21,7 +22,7 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import static java.nio.file.StandardOpenOption.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -83,41 +84,49 @@ public class MDBStore implements AutoCloseable {
 
     MDBStore(Builder builder) {
         this.fileName = builder.fileName;
-        boolean failed = true;
-        try {
-            if (this.fileName == null) {
+
+        if (this.fileName == null) {
+            try {
                 String p = FileUtils.createTempFile("mem", ".mdb", true);
                 this.memFile = new File(p);
                 this.memFile.deleteOnExit();
-            } else {
-                String lockName = this.fileName + ".flock";
-                Path lockPath = new File(lockName).toPath();
-                this.memFile = null;
+            } catch (IOException e) {
+                throw new LmdbException("Failed to create the MDBStore file", e);
+            }
+        } else {
+            String lockName = this.fileName + ".flock";
+            Path lockPath = new File(lockName).toPath();
+            this.memFile = null;
+            boolean failed = true;
+            try {
                 if (builder.readOnly) {
-                    this.lockChan = FileChannel.open(lockPath, StandardOpenOption.READ);
+                    this.lockChan = FileChannel.open(lockPath, READ);
                     this.fileLock = this.lockChan.tryLock(0L, Long.MAX_VALUE, true);
                 } else {
-                    this.lockChan = FileChannel.open(lockPath, StandardOpenOption.READ,
-                            StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+                    File lockDir = lockPath.getParent().toFile();
+                    if (!lockDir.isDirectory() && !lockDir.mkdirs()) {
+                        throw new LmdbException("Failed to create MDBStore filelock directory");
+                    }
+                    this.lockChan = FileChannel.open(lockPath, READ, WRITE, CREATE);
                     this.fileLock = this.lockChan.tryLock();
                 }
                 if (this.fileLock == null) {
                     String m = "Failed to acquired filelock that held by another process";
                     throw new FileLockedException(m);
                 }
+                failed = false;
+            } catch (IOException e) {
+                throw new LmdbException("Failed to acquired filelock for IO error", e);
+            } catch (OverlappingFileLockException e) {
+                String m = "Failed to acquired filelock that held by another thread";
+                throw new FileLockedException(m, e);
+            } finally {
+                if (failed) closeFileLock();
             }
-            failed = false;
-        } catch (OverlappingFileLockException e) {
-            String m = "Failed to acquired filelock that held by another thread";
-            throw new FileLockedException(m, e);
-        } catch (IOException e) {
-            throw new LmdbException("Failed to create MDBStore file", e);
-        } finally {
-            if (failed) closeFileLock();
         }
 
         this.lockTimeout = builder.lockTimeout;
-        failed = true;
+        boolean failed = true;
         try {
             this.bufferClass = getBufferClass(builder.bufferProxy);
             Env.Builder<?> eb = Env.create(builder.bufferProxy)
@@ -200,8 +209,27 @@ public class MDBStore implements AutoCloseable {
      */
     public void removeMap(MDBMap<?, ?> map) {
         checkNotClosed();
-        map.drop(true);
-        this.mapStates.remove(map.getName());
+        if (!map.isDeleted()) {
+            map.drop(true);
+            this.mapStates.remove(map.getName());
+        }
+    }
+
+    /**
+     * Remove map by name.
+     *
+     * @param name the map name
+     */
+    public void removeMap(String name) {
+        checkNotClosed();
+        MDBMap<?, ?> map = getMap(name);
+        if (map == null && hasMap(name)) {
+            MDBMap.Builder<?, ?> b = MDBMap.createGenericMapBuilder();
+            map = openMap(name, b);
+        }
+        if (map != null) {
+            removeMap(map);
+        }
     }
 
     private boolean isOpenOrStopping() {
@@ -221,9 +249,9 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Acquire the current thread bound txn.
+     * Acquire the current thread-bound txn.
      *
-     * @return the current thread bound txn if one existing,
+     * @return the current thread-bound txn if one existing,
      * otherwise a new txn.
      */
     Txn<?> currentTxn() {
@@ -233,7 +261,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a read-only new transaction.
+     * Execute a new read-only thread-bound transaction.
      *
      * @param tx the transaction
      */
@@ -242,7 +270,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a read-write new transaction.
+     * Execute a new read-write thread-bound transaction.
      *
      * @param tx the transaction
      */
@@ -251,7 +279,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a new transaction.
+     * Execute a new thread-bound transaction.
      *
      * @param tx the transaction
      * @param readOnly the readonly flag
@@ -269,7 +297,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a read-only new transaction.
+     * Execute a new read-only thread-bound transaction.
      *
      * @param tx the transaction
      * @return the execution result
@@ -280,7 +308,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a read-write new transaction.
+     * Execute a new read-write thread-bound transaction.
      *
      * @param tx the transaction
      * @return the execution result
@@ -291,7 +319,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Execute a new transaction.
+     * Execute a new thread-bound transaction.
      *
      * @param tx the transaction
      * @param readOnly the readonly flag
@@ -312,21 +340,21 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Start a read-only new transaction.
+     * Start a new read-only thread-bound transaction.
      */
     public void beginRead() {
         begin(true);
     }
 
     /**
-     * Start a read-write new transaction.
+     * Start a new read-write thread-bound transaction.
      */
     public void beginWrite() {
         begin(false);
     }
 
     /**
-     * Start a new transaction, commit the old transaction if it's existing.
+     * Start a new thread-bound transaction, commit the old transaction if it's existing.
      * The txn is read-only if the store readonly, otherwise read-write.
      *
      */
@@ -335,7 +363,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Start a new transaction, commit the old transaction if it's existing.
+     * Start a new thread-bound transaction, commit the old transaction if it's existing.
      *
      * @param readOnly the readonly flag
      */
@@ -385,7 +413,7 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Set a savepoint. The ability of read or write decided by its parent's.
+     * Set a new thread-bound savepoint. The ability of read or write decided by its parent's.
      *
      * @return the savepoint id
      */
@@ -447,6 +475,9 @@ public class MDBStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Commit the thread-bound transaction, ignore if no an active txn.
+     */
     public void commit() {
         LocalTxn local = this.localTxn.get();
         if (local == null) {
@@ -494,6 +525,9 @@ public class MDBStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Rollback the thread-bound transaction, ignore if no an active txn.
+     */
     public void rollback() {
         LocalTxn local = this.localTxn.get();
         if (local == null) {
@@ -742,6 +776,22 @@ public class MDBStore implements AutoCloseable {
         }
 
         return false;
+    }
+
+    /**
+     * Get the set of all map names.
+     *
+     * @return the set of names
+     */
+    public Set<String> getMapNames() {
+        HashSet<String> set = new HashSet<>();
+        checkNotClosed();
+        try (MDBCursor<String, ?> it = this.mapStates.keyIterator()) {
+            while (it.hasNext()) {
+                set.add(it.next());
+            }
+            return set;
+        }
     }
 
     private static class DataTypeWrapper<K> {

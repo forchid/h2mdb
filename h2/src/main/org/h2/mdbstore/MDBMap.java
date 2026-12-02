@@ -7,6 +7,7 @@ package org.h2.mdbstore;
 
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.WriteBuffer;
+import org.h2.mvstore.type.BasicDataType;
 import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.storage.StoreMap;
@@ -224,9 +225,55 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         return size;
     }
 
+    /**
+     * Get the size of the raw map. This includes uncommitted entries, and
+     * transiently removed entries, so it is the maximum number of entries.
+     *
+     * @return the maximum size
+     */
+    public long sizeAsLongMax() {
+        return sizeAsLong();
+    }
+
+    /**
+     * Iterate over the all keys of this map.
+     */
+    public MDBCursor<K, ?> keyIterator() {
+        return keyIterator(null, null);
+    }
+
+    /**
+     * Iterate over a number of keys
+     *
+     * @param from the first key to return
+     * @return the iterator
+     */
     @Override
-    public Iterator<K> keyIterator(K from) {
-        return cursor(from, null, false);
+    public MDBCursor<K, ?> keyIterator(K from) {
+        return keyIterator(from, null);
+    }
+
+    /**
+     * Iterate over a number of keys.
+     *
+     * @param from the first key to return
+     * @param to the last key to return
+     * @return the iterator
+     */
+    public MDBCursor<K, ?> keyIterator(K from, K to) {
+        return doCursor(from, to, false, true, this.dbi);
+    }
+
+    /**
+     * Iterate over a number of keys.
+     *
+     * @param from the first key to return
+     * @param to the last key to return
+     * @param reverse if true, iterate in reverse (descending) order
+     * @return the iterator
+     */
+    public MDBCursor<K, ?> keyIterator(K from, K to, boolean reverse) {
+        return doCursor(from, to, reverse, true, this.dbi);
     }
 
     /**
@@ -235,8 +282,8 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param from the first key to return
      * @return the iterator
      */
-    public final Iterator<K> keyIteratorReverse(K from) {
-        return cursor(from, null, true);
+    public final MDBCursor<K, ?> keyIteratorReverse(K from) {
+        return doCursor(from, null, true, true, this.dbi);
     }
 
     @Override
@@ -261,6 +308,36 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
                 return null;
             }
         }
+    }
+
+    public Entry<K, V> firstEntry() {
+        checkStoreNotClosed();
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
+            if (cursor.first()) {
+                K key = readKey(cursor.key());
+                V value = readValue(cursor.val());
+                return newEntry(key, value);
+            } else {
+                return null;
+            }
+        }
+    }
+
+    public Entry<K, V> lastEntry() {
+        checkStoreNotClosed();
+        try (Cursor<?> cursor = openCursor(this.dbi)) {
+            if (cursor.last()) {
+                K key = readKey(cursor.key());
+                V value = readValue(cursor.val());
+                return newEntry(key, value);
+            } else {
+                return null;
+            }
+        }
+    }
+
+    static <K, V> Entry<K, V> newEntry(K key, V value) {
+        return new AbstractMap.SimpleImmutableEntry<>(key, value);
     }
 
     /**
@@ -593,35 +670,18 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     private <B> K doGetMinMax(K key, boolean min, boolean excluding, Dbi<B> dbi) {
         checkStoreNotClosed();
+
+        KeyRange<B> keyRange;
         if (min) {
-            if (excluding) {
-                KeyRange<B> keyRange = KeyRange.greaterThanBackward(writeKey(key, dbi));
-                try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
-                    for (CursorIterable.KeyVal<B> kv: cursor) {
-                        return readKey(kv.key());
-                    }
-                }
-            } else {
-                try (MDBCursor<K, V> cursor = cursor(key, true)) {
-                    if (cursor.hasNext()) {
-                        return cursor.next();
-                    }
-                }
-            }
+            if (excluding) keyRange = KeyRange.greaterThanBackward(writeKey(key, dbi));
+            else keyRange = KeyRange.atLeastBackward(writeKey(key, dbi));
         } else {
-            if (excluding) {
-                KeyRange<B> keyRange = KeyRange.greaterThan(writeKey(key, dbi));
-                try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
-                    for (CursorIterable.KeyVal<B> kv: cursor) {
-                        return readKey(kv.key());
-                    }
-                }
-            } else {
-                try (MDBCursor<K, V> cursor = cursor(key)) {
-                    if (cursor.hasNext()) {
-                        return cursor.next();
-                    }
-                }
+            if (excluding) keyRange = KeyRange.greaterThan(writeKey(key, dbi));
+            else keyRange = KeyRange.atLeast(writeKey(key, dbi));
+        }
+        try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
+            for (CursorIterable.KeyVal<B> kv: cursor) {
+                return readKey(kv.key());
             }
         }
 
@@ -651,30 +711,38 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the cursor
      */
     public final MDBCursor<K, V> cursor(K from, K to, boolean reverse) {
-        return doCursor(from, to, reverse, this.dbi);
+        return doCursor(from, to, reverse, false, this.dbi);
     }
 
-    private <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, Dbi<B> dbi) {
+    private <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
         checkStoreNotClosed();
-        Txn<B> txn = currentTxn(dbi);
-        B fromBytes = writeKey(from, dbi);
 
         KeyRange<B> keyRange;
-        if (to == null) {
-            keyRange = reverse?
-                    KeyRange.atLeastBackward(fromBytes):
-                    KeyRange.atLeast(fromBytes);
-        } else {
+        if (from == null && to == null) {
+            keyRange = KeyRange.all();
+        } else if (from == null) {
             B toBytes = writeKey(to, dbi);
             keyRange = reverse?
-                    KeyRange.closedBackward(fromBytes, toBytes):
-                    KeyRange.closed(fromBytes, toBytes);
+                    KeyRange.atMostBackward(toBytes):
+                    KeyRange.atMost(toBytes);
+        } else {
+            B fromBytes = writeKey(from, dbi);
+            if (to == null) {
+                keyRange = reverse?
+                        KeyRange.atLeastBackward(fromBytes):
+                        KeyRange.atLeast(fromBytes);
+            } else {
+                B toBytes = writeKey(to, dbi);
+                keyRange = reverse?
+                        KeyRange.closedBackward(fromBytes, toBytes):
+                        KeyRange.closed(fromBytes, toBytes);
+            }
         }
 
-        CursorIterable<B> cursor = dbi.iterate(txn, keyRange);
+        CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange);
         boolean failed = true;
         try {
-            MDBCursor<K, V> c = new MDBCursor<>(this, cursor);
+            MDBCursor<K, V> c = new MDBCursor<>(this, cursor, onlyKey);
             failed = false;
             return c;
         } finally {
@@ -989,6 +1057,56 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
                 return new MDBMap<>(config, getKeyType(), getValueType());
             }
             throw new IllegalArgumentException("Incompatible map type");
+        }
+    }
+
+    @SuppressWarnings({"rawtypes","unchecked"})
+    static MDBMap.Builder<Object, Object> createGenericMapBuilder() {
+        return (MDBMap.Builder)new MDBMap.Builder<byte[],byte[]>().
+                keyType(GenericDataType.INSTANCE).
+                valueType(GenericDataType.INSTANCE);
+    }
+
+    /**
+     * A data type that can read any data that is persisted, and converts it to
+     * a byte array.
+     */
+    private static class GenericDataType extends BasicDataType<byte[]> {
+        static GenericDataType INSTANCE = new GenericDataType();
+
+        private GenericDataType() {}
+
+        @Override
+        public boolean isMemoryEstimationAllowed() {
+            return false;
+        }
+
+        @Override
+        public int getMemory(byte[] obj) {
+            return obj == null ? 0 : obj.length * 8;
+        }
+
+        @Override
+        public byte[][] createStorage(int size) {
+            return new byte[size][];
+        }
+
+        @Override
+        public void write(WriteBuffer buff, byte[] obj) {
+            if (obj != null) {
+                buff.put(obj);
+            }
+        }
+
+        @Override
+        public byte[] read(ByteBuffer buff) {
+            int len = buff.remaining();
+            if (len == 0) {
+                return null;
+            }
+            byte[] data = new byte[len];
+            buff.get(data);
+            return data;
         }
     }
 

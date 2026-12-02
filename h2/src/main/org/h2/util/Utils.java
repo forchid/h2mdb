@@ -571,6 +571,10 @@ public class Utils {
         return clazz;
     }
 
+    public static boolean parseBoolean(String value) {
+        return parseBoolean(value, false, false);
+    }
+
     /**
      * Parses the specified string to boolean value.
      *

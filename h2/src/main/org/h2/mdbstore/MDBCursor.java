@@ -21,14 +21,16 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
     private final MDBMap<K, V> map;
     private final CursorIterable<?> cursor;
     private final Iterator<?> iterator;
+    private final boolean onlyKey;
 
     private K lastKey;
     private V lastValue;
 
-    MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor) {
+    MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor, boolean onlyKey) {
         this.map = map;
         this.cursor = cursor;
         this.iterator = cursor.iterator();
+        this.onlyKey = onlyKey;
     }
 
     @Override
@@ -51,8 +53,10 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
             item = (CursorIterable.KeyVal<?>) this.iterator.next();
             ByteBuffer b = MDBMap.buffer(item.key());
             this.lastKey = this.map.getKeyType().read(b);
-            b = MDBMap.buffer(item.val());
-            this.lastValue = this.map.getValueType().read(b);
+            if (!this.onlyKey) {
+                b = MDBMap.buffer(item.val());
+                this.lastValue = this.map.getValueType().read(b);
+            }
             failed = false;
             return this.lastKey;
         } finally {
@@ -87,6 +91,9 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
      * @return the value or null
      */
     public V getValue() {
+        if (this.onlyKey) {
+            throw new UnsupportedOperationException();
+        }
         return lastValue;
     }
 

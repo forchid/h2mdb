@@ -54,6 +54,22 @@ public class IOUtils {
     }
 
     /**
+     * Close the out if it's an AutoCloseable without throwing an exception.
+     *
+     * @param out the object will be closed
+     */
+    public static void closeSilently(Object out) {
+        if (out instanceof AutoCloseable) {
+            try {
+                trace("closeSilently", null, out);
+                ((AutoCloseable)out).close();
+            } catch (Exception e) {
+                // ignore
+            }
+        }
+    }
+
+    /**
      * Skip a number of bytes in an input stream.
      *
      * @param in the input stream

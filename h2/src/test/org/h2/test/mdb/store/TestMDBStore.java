@@ -3,7 +3,7 @@
  * and the EPL 1.0 (https://h2database.com/html/license.html).
  * Initial Developer: H2 Group
  */
-package org.h2.test.mdb;
+package org.h2.test.mdb.store;
 
 import org.h2.mdbstore.MDBCursor;
 import org.h2.mdbstore.MDBMap;
@@ -12,7 +12,8 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.store.fs.FileUtils;
-import org.h2.test.TestBase;
+import org.h2.test.mdb.TestBase;
+import org.h2.test.mdb.Utils;
 import org.h2.test.store.RowDataType;
 import org.lmdbjava.Dbi;
 import org.lmdbjava.LmdbException;
@@ -38,7 +39,7 @@ public class TestMDBStore extends TestBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase test = TestBase.createCaller().init();
+        org.h2.test.TestBase test = org.h2.test.TestBase.createCaller().init();
         test.config.traceTest = true;
         test.config.big = true;
         test.testFromMain();
@@ -46,6 +47,10 @@ public class TestMDBStore extends TestBase {
 
     @Override
     public void test() throws Exception {
+        if (config.networked) {
+            return;
+        }
+
         testRemoveMapCommit();
         testRemoveMapRollback();
         testVolatileMap();
@@ -86,7 +91,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testSavepoint(int level) {
-        try (MDBStore store = MDBStore.open()) {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testSavepoint");
+        try (MDBStore store = MDBStore.open(fileName)) {
             int v = 2;
             Map<Integer, Integer> map = store.openMap("test");
             map.put(1, 2);
@@ -103,7 +113,7 @@ public class TestMDBStore extends TestBase {
             store.rollback();
         }
 
-        try (MDBStore store = MDBStore.open()) {
+        try (MDBStore store = MDBStore.open(fileName)) {
             int v = 2;
             Map<Integer, Integer> map = store.openMap("test");
             map.put(1, 2);
@@ -117,31 +127,6 @@ public class TestMDBStore extends TestBase {
             } while (i++ < level);
             store.commit();
             assertEquals((Integer) v, map.get(1));
-        }
-    }
-
-    private void testSimpleSavepoint() {
-        try (MDBStore store = MDBStore.open()) {
-            Map<Integer, Integer> map = store.openMap("test");
-            map.put(1, 2);
-            long sp = store.setSavepoint();
-            assertEquals((Integer) 2, map.get(1));
-            map.put(1, 3);
-            assertEquals((Integer) 3, map.get(1));
-            store.rollbackToSavepoint(sp);
-            assertEquals((Integer) 2, map.get(1));
-            store.rollback();
-        }
-
-        try (MDBStore store = MDBStore.open()) {
-            Map<Integer, Integer> map = store.openMap("test");
-            map.put(1, 2);
-            store.setSavepoint();
-            assertEquals((Integer) 2, map.get(1));
-            map.put(1, 3);
-            assertEquals((Integer) 3, map.get(1));
-            store.commit();
-            assertEquals((Integer) 3, map.get(1));
         }
     }
 
@@ -160,17 +145,16 @@ public class TestMDBStore extends TestBase {
             assertNull(map.get("1"));
         };
 
-        try (MDBStore store = new MDBStore.Builder().open()) {
-            testIt.accept(store);
-        }
-
-        FileUtils.createDirectories(getTestDir(""));
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.createDirectories(getBaseDir());
-        FileUtils.delete(fileName);
-        try (MDBStore store = new MDBStore.Builder()
-                .fileName(fileName).open()) {
-            testIt.accept(store);
+        if (config.memory) {
+            try (MDBStore store = new MDBStore.Builder().open()) {
+                testIt.accept(store);
+            }
+        } else {
+            String fileName = prepareFile();
+            try (MDBStore store = new MDBStore.Builder()
+                    .fileName(fileName).open()) {
+                testIt.accept(store);
+            }
         }
     }
 
@@ -189,23 +173,25 @@ public class TestMDBStore extends TestBase {
             assertEquals("Hello", map.get("1"));
         };
 
-        try (MDBStore store = new MDBStore.Builder().open()) {
-            testIt.accept(store);
-        }
-
-        FileUtils.createDirectories(getTestDir(""));
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.createDirectories(getBaseDir());
-        FileUtils.delete(fileName);
-        try (MDBStore store = new MDBStore.Builder().
-                fileName(fileName).open()) {
-            testIt.accept(store);
+        if (config.memory) {
+            try (MDBStore store = new MDBStore.Builder().open()) {
+                testIt.accept(store);
+            }
+        } else {
+            String fileName = prepareFile();
+            try (MDBStore store = new MDBStore.Builder().
+                    fileName(fileName).open()) {
+                testIt.accept(store);
+            }
         }
     }
 
     private void testVolatileMap() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         String mapName = "test";
 
         try (MDBStore store = new MDBStore.Builder().
@@ -258,8 +244,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testVolatileMapRollback() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         String mapName = "test";
 
         // 1. volatile -> non-volatile
@@ -318,7 +307,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testEntrySet() {
-        try (MDBStore s = new MDBStore.Builder().open()) {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
+        try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> map = s.openMap("data");
             for (int i = 0; i < 20; i++) {
                 map.put(i, i * 10);
@@ -333,8 +327,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testRemoveMap() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = new MDBStore.Builder().
             fileName(fileName).
             open()) {
@@ -353,6 +350,10 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testIsEmpty() {
+        if (!config.memory) {
+            return;
+        }
+
         try (MDBStore s = new MDBStore.Builder().open()) {
             Map<Integer, byte[]> m = s.openMap("data");
             m.put(1, new byte[50]);
@@ -367,6 +368,10 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testCompactFully() {
+        if (config.memory) {
+            return;
+        }
+
         String fileName = getBaseDir() + "/" + getTestName();
         FileUtils.delete(fileName);
         try (MDBStore s = new MDBStore.Builder().
@@ -393,8 +398,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testAtomicOperations() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = new MDBStore.Builder().
                 fileName(fileName).
                 open()) {
@@ -429,8 +437,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testRecreateMap() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> m = s.openMap("test");
             m.put(1, 1);
@@ -445,8 +456,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testCustomMapType() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             Map<Long, Long> seq = s.openMap("data", new SeqMap.Builder());
             StringBuilder buff = new StringBuilder();
@@ -458,8 +472,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testConcurrentOpen() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         String mapName = "test", volatileName = "test-v";
         for (boolean readOnly: new boolean[] {false, true, true, false}){
             AtomicInteger counter = new AtomicInteger();
@@ -539,8 +556,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testConcurrentOpenMap() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testConcurrentOpenMap");
         String mapName = "test";
         AtomicInteger counter = new AtomicInteger();
 
@@ -604,7 +624,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testCursor() {
-        try (MDBStore s = MDBStore.open()) {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testCursor");
+        try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> map = s.openMap("test");
             for (int i = 0; i < 100; i += 2) {
                 map.put(i, 10 * i);
@@ -661,7 +686,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testCursorReverse() {
-        try (MDBStore s = MDBStore.open()) {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testCursorReverse");
+        try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> map = s.openMap("test");
             for (int i = 0; i < 100; i += 2) {
                 map.put(i, 10 * i);
@@ -702,7 +732,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testMinMaxNextKey() {
-        try (MDBStore s = MDBStore.open()) {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testMinMaxNextKey");
+        try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> map = s.openMap("test");
             map.put(10, 100);
             map.put(20, 200);
@@ -724,7 +759,7 @@ public class TestMDBStore extends TestBase {
         }
 
         for (int i = 3; i < 20; i++) {
-            try (MDBStore s = MDBStore.open()) {
+            try (MDBStore s = MDBStore.open(fileName)) {
                 MDBMap<Integer, Integer> map = s.openMap("test");
                 for (int j = 3; j < i; j++) {
                     map.put(j * 2, j * 20);
@@ -772,8 +807,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testObjects() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testObjects");
         try (MDBStore s = MDBStore.open(fileName)) {
             Map<Object, Object> map = s.openMap("test");
             map.put(1, "Hello");
@@ -794,10 +832,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testExample() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
 
-        // open the store (in-memory if fileName is null)
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             // create/get the map named "data"
             MDBMap<Integer, String> map = s.openMap("data");
@@ -814,10 +853,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testExampleMvcc() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
 
-        // open the store (in-memory if fileName is null)
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             // create/get the map named "data"
             MDBMap<Integer, String> map = s.openMap("data");
@@ -862,8 +902,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testOpenStoreCloseLoop() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         for (int k = 0; k < 10; k++) {
             // long t = System.nanoTime();
             for (int j = 0; j < 5; j++) {
@@ -883,8 +926,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testFastDelete() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, String> m = s.openMap("data");
             for (int i = 0; i < 1000; i++) {
@@ -911,6 +957,10 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testRollback() {
+        if (!config.memory) {
+            return;
+        }
+
         try (MDBStore s = MDBStore.open()) {
             MDBMap<Integer, Integer> m = s.openMap("m");
             m.put(1, -1);
@@ -926,6 +976,10 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testInMemory() {
+        if (!config.memory) {
+            return;
+        }
+
         for (int j = 0; j < 1; j++) {
             try (MDBStore s = MDBStore.open()) {
                 int len = 100;
@@ -948,8 +1002,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testLargeImport() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile("testLargeImport");
         int len = 1000;
         for (int j = 0; j < 5; j++) {
             FileUtils.delete(fileName);
@@ -985,8 +1042,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testBtreeStore() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         MDBStore store = MDBStore.open(fileName);
         store.close();
 
@@ -1024,8 +1084,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testRandom() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, Integer> m = s.openMap("data");
             TreeMap<Integer, Integer> map = new TreeMap<>();
@@ -1072,22 +1135,26 @@ public class TestMDBStore extends TestBase {
                         break;
                 }
                 if (compareAll) {
-                    Iterator<Integer> it = m.keyIterator(null);
-                    for (Integer integer : map.keySet()) {
-                        assertTrue(it.hasNext());
-                        expected = integer;
-                        got = it.next();
-                        assertEquals(expected, got);
+                    try (MDBCursor<Integer, ?> it = m.keyIterator(null)) {
+                        for (Integer integer : map.keySet()) {
+                            assertTrue(it.hasNext());
+                            expected = integer;
+                            got = it.next();
+                            assertEquals(expected, got);
+                        }
+                        assertFalse(it.hasNext());
                     }
-                    assertFalse(it.hasNext());
                 }
             }
         }
     }
 
     private void testKeyValueClasses() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, String> is = s.openMap("intString");
             is.put(1, "Hello");
@@ -1113,9 +1180,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testIterate() {
+        if (config.memory) {
+            return;
+        }
+
         int size = config.big ? 1000 : 10;
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, String> m = s.openMap("data");
             Iterator<Integer> it = m.keyIterator(null);
@@ -1147,9 +1217,12 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testIterateReverse() {
+        if (config.memory) {
+            return;
+        }
+
         int size = config.big ? 1000 : 10;
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, String> m = s.openMap("data");
             for (int i = 0; i < size; i++) {
@@ -1179,8 +1252,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testCloseTwice() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         MDBStore s = MDBStore.open(fileName);
         MDBMap<Integer, String> m = s.openMap("data");
         for (int i = 0; i < 3; i++) {
@@ -1192,8 +1268,11 @@ public class TestMDBStore extends TestBase {
     }
 
     private void testSimple() {
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
         try (MDBStore s = MDBStore.open(fileName)) {
             MDBMap<Integer, String> m = s.openMap("data");
             for (int i = 0; i < 3; i++) {
@@ -1222,9 +1301,8 @@ public class TestMDBStore extends TestBase {
         if (!config.big) {
             return;
         }
-        String fileName = getBaseDir() + "/" + getTestName();
-        FileUtils.delete(fileName);
 
+        String fileName = prepareFile();
         MDBStore store = new MDBStore.Builder().noSync().fileName(fileName).open();
         try {
             MDBMap<Integer, String> map = store.openMap("test");

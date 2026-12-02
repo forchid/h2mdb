@@ -35,6 +35,8 @@ import org.h2.engine.Mode.ModeEnum;
 import org.h2.index.Cursor;
 import org.h2.index.Index;
 import org.h2.index.IndexType;
+import org.h2.mdbstore.db.MDBLobStorageMap;
+import org.h2.mdbstore.db.MDBStoreEngine;
 import org.h2.message.DbException;
 import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
@@ -69,16 +71,7 @@ import org.h2.table.TableType;
 import org.h2.table.TableView;
 import org.h2.tools.DeleteDbFiles;
 import org.h2.tools.Server;
-import org.h2.util.JdbcUtils;
-import org.h2.util.MathUtils;
-import org.h2.util.NetUtils;
-import org.h2.util.NetworkConnectionInfo;
-import org.h2.util.SmallLRUCache;
-import org.h2.util.SourceCompiler;
-import org.h2.util.StringUtils;
-import org.h2.util.TempFileDeleter;
-import org.h2.util.TimeZoneProvider;
-import org.h2.util.Utils;
+import org.h2.util.*;
 import org.h2.value.CaseInsensitiveConcurrentMap;
 import org.h2.value.CaseInsensitiveMap;
 import org.h2.value.CompareMode;
@@ -325,7 +318,7 @@ public final class Database implements DataHandler, CastDataProvider {
             }
             starting = true;
             if (dbSettings.mdbStore) {
-                store = new org.h2.mdbstore.db.MDBEngine(this);
+                store = new MDBStoreEngine(this);
             } else if (dbSettings.mvStore) {
                 store = new org.h2.mvstore.db.Store(this, ci.getFileEncryptionKey());
             } else {
@@ -377,10 +370,16 @@ public final class Database implements DataHandler, CastDataProvider {
                     addDatabaseObject(systemSession, setting);
                 }
             }
-            lobStorage = new LobStorageMap(this);
+
+            if (this.dbSettings.mdbStore) {
+                lobStorage = new MDBLobStorageMap(this);
+            } else {
+                lobStorage = new LobStorageMap(this);
+            }
             lobSession.commit(true);
             systemSession.commit(true);
             trace.info("opened {0}", databaseName);
+
             if (persistent) {
                 int writeDelay = ci.getProperty("WRITE_DELAY", Constants.DEFAULT_WRITE_DELAY);
                 setWriteDelay(writeDelay);
@@ -596,32 +595,37 @@ public final class Database implements DataHandler, CastDataProvider {
         ArrayList<MetaRecord> firstRecords = new ArrayList<>(), domainRecords = new ArrayList<>(),
                 middleRecords = new ArrayList<>(), constraintRecords = new ArrayList<>(),
                 lastRecords = new ArrayList<>();
-        while (cursor.next()) {
-            MetaRecord rec = new MetaRecord(cursor.get());
-            objectIds.set(rec.getId());
-            switch (rec.getObjectType()) {
-            case DbObject.SETTING:
-            case DbObject.USER:
-            case DbObject.SCHEMA:
-            case DbObject.FUNCTION_ALIAS:
-                firstRecords.add(rec);
-                break;
-            case DbObject.DOMAIN:
-                domainRecords.add(rec);
-                break;
-            case DbObject.SEQUENCE:
-            case DbObject.CONSTANT:
-            case DbObject.TABLE_OR_VIEW:
-            case DbObject.INDEX:
-                middleRecords.add(rec);
-                break;
-            case DbObject.CONSTRAINT:
-                constraintRecords.add(rec);
-                break;
-            default:
-                lastRecords.add(rec);
+        try {
+            while (cursor.next()) {
+                MetaRecord rec = new MetaRecord(cursor.get());
+                objectIds.set(rec.getId());
+                switch (rec.getObjectType()) {
+                    case DbObject.SETTING:
+                    case DbObject.USER:
+                    case DbObject.SCHEMA:
+                    case DbObject.FUNCTION_ALIAS:
+                        firstRecords.add(rec);
+                        break;
+                    case DbObject.DOMAIN:
+                        domainRecords.add(rec);
+                        break;
+                    case DbObject.SEQUENCE:
+                    case DbObject.CONSTANT:
+                    case DbObject.TABLE_OR_VIEW:
+                    case DbObject.INDEX:
+                        middleRecords.add(rec);
+                        break;
+                    case DbObject.CONSTRAINT:
+                        constraintRecords.add(rec);
+                        break;
+                    default:
+                        lastRecords.add(rec);
+                }
             }
+        } finally {
+            IOUtils.closeSilently(cursor);
         }
+
         final SessionLocal systemSession = this.systemSession;
         systemSession.lock();
         try {
@@ -746,16 +750,20 @@ public final class Database implements DataHandler, CastDataProvider {
                     verifyMetaLocked(session);
                 }
                 Cursor cursor = metaIdIndex.find(session, r, r, false);
-                if (!cursor.next()) {
-                    meta.addRow(session, r);
-                } else {
-                    Row oldRow = cursor.get();
-                    MetaRecord rec = new MetaRecord(oldRow);
-                    assert rec.getId() == obj.getId();
-                    assert rec.getObjectType() == obj.getType();
-                    if (!rec.getSQL().equals(obj.getCreateSQLForMeta())) {
-                        meta.updateRow(session, oldRow, r);
+                try {
+                    if (!cursor.next()) {
+                        meta.addRow(session, r);
+                    } else {
+                        Row oldRow = cursor.get();
+                        MetaRecord rec = new MetaRecord(oldRow);
+                        assert rec.getId() == obj.getId();
+                        assert rec.getObjectType() == obj.getType();
+                        if (!rec.getSQL().equals(obj.getCreateSQLForMeta())) {
+                            meta.updateRow(session, oldRow, r);
+                        }
                     }
+                } finally {
+                    IOUtils.closeSilently(cursor);
                 }
             }
         }
@@ -767,8 +775,10 @@ public final class Database implements DataHandler, CastDataProvider {
      * @param session the session
      */
     public void verifyMetaLocked(SessionLocal session) {
-        if (lockMode != Constants.LOCK_MODE_OFF && meta != null && !meta.isLockedExclusivelyBy(session)) {
-            throw DbException.getInternalError();
+        if (!this.dbSettings.mdbStore && lockMode != Constants.LOCK_MODE_OFF) {
+            if (meta != null && !meta.isLockedExclusivelyBy(session)) {
+                throw DbException.getInternalError();
+            }
         }
     }
 

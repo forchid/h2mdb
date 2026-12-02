@@ -130,7 +130,7 @@ public abstract class TestDb extends TestBase {
         return "jdbc:h2:" + url;
     }
 
-    private static String addOption(String url, String option, String value) {
+    protected static String addOption(String url, String option, String value) {
         if (url.indexOf(";" + option + "=") < 0) {
             url += ";" + option + "=" + value;
         }

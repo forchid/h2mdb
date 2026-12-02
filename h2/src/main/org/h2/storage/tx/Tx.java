@@ -7,10 +7,12 @@
 package org.h2.storage.tx;
 
 import org.h2.engine.IsolationLevel;
+import org.h2.mvstore.type.DataType;
 import org.h2.storage.StoreMap;
 import org.h2.value.VersionedValue;
 
 import java.util.HashSet;
+import java.util.Map;
 
 /**
  * A transaction abstraction of MVTransaction or MDBTransaction etc.
@@ -141,5 +143,17 @@ public interface Tx {
     default boolean isReadOnly() {
         return false;
     }
+
+    /**
+     * Open the map to store the data.
+     *
+     * @param <K> the key type
+     * @param <V> the value type
+     * @param name the name of the map
+     * @param keyType the key data type
+     * @param valueType the value data type
+     * @return the transaction map
+     */
+    <K, V> Map<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType);
 
 }
