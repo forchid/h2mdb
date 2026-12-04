@@ -8,6 +8,8 @@ package org.h2.mdbstore.db;
 import org.h2.api.DatabaseEventListener;
 import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
+import org.h2.constraint.Constraint;
+import org.h2.constraint.ConstraintReferential;
 import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
@@ -26,6 +28,7 @@ import org.h2.table.IndexColumn;
 import org.h2.table.TableType;
 import org.h2.util.Utils;
 import org.h2.value.DataType;
+import org.h2.value.TypeInfo;
 import org.lmdbjava.LmdbException;
 
 import java.util.ArrayList;
@@ -43,6 +46,8 @@ public class MDBTable extends StoreTable {
     private int nextAnalyze;
     private final MDBStoreEngine store;
     private final MDBTxEngine txEngine;
+
+    private Column rowIdColumn;
 
     private final MDBPrimaryIndex primaryIndex;
     private final List<Index> indexes;
@@ -206,6 +211,11 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
+    public int getMainIndexColumn() {
+        return this.primaryIndex.getMainIndexColumn();
+    }
+
+    @Override
     public void updateRow(SessionLocal session, Row oldRow, Row newRow) {
         newRow.setKey(oldRow.getKey());
         MDBTx t = (MDBTx)session.getTransaction();
@@ -229,6 +239,16 @@ public class MDBTable extends StoreTable {
     @Override
     public void checkSupportAlter() {
         // ok
+    }
+
+    @Override
+    public Column getRowIdColumn() {
+        if (this.rowIdColumn == null) {
+            this.rowIdColumn = new Column(Column.ROWID, TypeInfo.TYPE_BIGINT, this, SearchRow.ROWID_INDEX);
+            this.rowIdColumn.setRowId(true);
+            this.rowIdColumn.setNullable(false);
+        }
+        return this.rowIdColumn;
     }
 
     @Override
@@ -258,6 +278,21 @@ public class MDBTable extends StoreTable {
 
     @Override
     public boolean canGetRowCount(SessionLocal session) {
+        return true;
+    }
+
+    @Override
+    public boolean canTruncate() {
+        if (getCheckForeignKeyConstraints() && super.database.getReferentialIntegrity()) {
+            for (Constraint c : getConstraints()) {
+                if (c.getConstraintType() == Constraint.Type.REFERENTIAL) {
+                    ConstraintReferential ref = (ConstraintReferential) c;
+                    if (ref.getRefTable() == this) {
+                        return false;
+                    }
+                }
+            }
+        }
         return true;
     }
 
@@ -477,6 +512,11 @@ public class MDBTable extends StoreTable {
 
     DbException convertException(LmdbException e) {
         return this.store.convertLmdbException(e);
+    }
+
+    @Override
+    public String toString() {
+        return getTraceSQL();
     }
 
 }

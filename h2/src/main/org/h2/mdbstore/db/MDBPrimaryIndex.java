@@ -23,6 +23,7 @@ import org.h2.result.Row;
 import org.h2.result.SearchRow;
 import org.h2.result.SortOrder;
 import org.h2.storage.tx.Tx;
+import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableFilter;
 import org.h2.value.Value;
@@ -132,6 +133,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
             row.setKey(c);
         }
 
+        MDBMap<Long, SearchRow> map = getMap(session);
         if (this.mdbTable.getContainsLargeObject()) {
             for (int i = 0, len = row.getColumnCount(); i < len; i++) {
                 Value v = row.getValue(i);
@@ -147,7 +149,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
         long rowKey = row.getKey();
         try {
-            Row old = (Row) this.dataMap.putIfAbsent(rowKey, row);
+            Row old = (Row) map.putIfAbsent(rowKey, row);
             if (old != null) {
                 String message = getDuplicatePrimaryKeyMessage(this.mainIndexColumn)
                         .append(' ').append(old).toString();
@@ -168,6 +170,8 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     @Override
     public void remove(SessionLocal session, Row row) {
+        MDBMap<Long, SearchRow> map = getMap(session);
+
         if (this.mdbTable.getContainsLargeObject()) {
             for (int i = 0, len = row.getColumnCount(); i < len; i++) {
                 Value v = row.getValue(i);
@@ -178,7 +182,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         }
 
         try {
-            Row existing = (Row)this.dataMap.remove(row.getKey());
+            Row existing = (Row)map.remove(row.getKey());
             if (existing == null) {
                 StringBuilder builder = new StringBuilder();
                 getSQL(builder, TRACE_SQL_FLAGS).append(": ").append(row.getKey());
@@ -194,6 +198,8 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         long key = oldRow.getKey();
         assert this.mainIndexColumn != SearchRow.ROWID_INDEX || key != 0;
         assert key == newRow.getKey() : key + " != " + newRow.getKey();
+
+        MDBMap<Long, SearchRow> map = getMap(session);
         if (this.mdbTable.getContainsLargeObject()) {
             for (int i = 0, len = oldRow.getColumnCount(); i < len; i++) {
                 Value oldValue = oldRow.getValue(i);
@@ -214,7 +220,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         }
 
         try {
-            Object existing = this.dataMap.put(key, newRow);
+            Object existing = map.put(key, newRow);
             if (existing == null) {
                 StringBuilder builder = new StringBuilder();
                 getSQL(builder, TRACE_SQL_FLAGS).append(": ").append(key);
@@ -323,7 +329,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
             }
         }
 
-        MDBMap<Long, SearchRow> map = this.dataMap;
+        MDBMap<Long, SearchRow> map = getMap(session);
         // Note that LMDB supports the isolation level `SNAPSHOT` or `SERIALIZABLE`.
         if (min != null && max != null && min.longValue() == max.longValue()) {
             return new SingleRowCursor(setRowKey((Row) map.get(min), min));
@@ -340,7 +346,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     @Override
     public Row getRow(SessionLocal session, long key) {
-        Row row = (Row) this.dataMap.get(key);
+        Row row = (Row) getMap(session).get(key);
         if (row == null) {
             throw DbException.get(ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX,
                                     getTraceSQL(), String.valueOf(key));
@@ -355,7 +361,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     @Override
     public Cursor findFirstOrLast(SessionLocal session, boolean first) {
-        MDBMap<Long, SearchRow> map = this.dataMap;
+        MDBMap<Long, SearchRow> map = getMap(session);
         // Note that LMDB supports the isolation level `SNAPSHOT` or `SERIALIZABLE`.
         Map.Entry<Long, SearchRow> entry = first ? map.firstEntry() : map.lastEntry();
         return entry != null ? new SingleRowCursor(setRowKey((Row) entry.getValue(), entry.getKey()))
@@ -367,11 +373,24 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
             TableFilter[] filters, int filter, SortOrder sortOrder,
             AllColumnsForPlan allColumnsSet, boolean isSelectCommand) {
         try {
-            return 10 * getCostRangeIndex(masks, this.dataMap.sizeAsLongMax()/* to optimize! */,
+            MDBMap<Long, SearchRow> map = getMap(session);
+            return 10 * getCostRangeIndex(masks, map.sizeAsLongMax()/* to optimize! */,
                     filters, filter, sortOrder, true, allColumnsSet, isSelectCommand);
         } catch (LmdbException e) {
             throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
         }
+    }
+
+    @Override
+    public int getColumnIndex(Column col) {
+        // can not use this index - use the delegate index instead
+        return -1;
+    }
+
+    @Override
+    public boolean isFirstColumn(Column column) {
+        int columnId = column.getColumnId();
+        return columnId == SearchRow.ROWID_INDEX && column.getTable() == this.table;
     }
 
     @Override
@@ -382,10 +401,11 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     @Override
     public void truncate(SessionLocal session) {
+        MDBMap<Long, SearchRow> map = getMap(session);
         if (this.mdbTable.getContainsLargeObject()) {
             super.database.getLobStorage().removeAllForTable(this.table.getId());
         }
-        this.dataMap.clear();
+        map.clear();
     }
 
     @Override
@@ -395,7 +415,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     @Override
     public long getRowCount(SessionLocal session) {
-        return this.dataMap.sizeAsLong();
+        return getMap(session).sizeAsLong();
     }
 
     @Override

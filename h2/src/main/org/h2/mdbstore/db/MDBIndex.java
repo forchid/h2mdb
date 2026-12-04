@@ -5,6 +5,7 @@
  */
 package org.h2.mdbstore.db;
 
+import org.h2.engine.SessionLocal;
 import org.h2.index.Index;
 import org.h2.index.IndexType;
 import org.h2.mdbstore.MDBMap;
@@ -25,6 +26,12 @@ public abstract class MDBIndex<K,V> extends Index {
     }
 
     public abstract MDBMap<K, V> getStoreMap();
+
+    protected MDBMap<K, V> getMap(SessionLocal session) {
+        // Ensure that a transaction is existing.
+        session.getTransaction();
+        return getStoreMap();
+    }
 
     /**
      * Add the rows to a temporary storage (not to the index yet). The rows are

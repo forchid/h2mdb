@@ -141,8 +141,12 @@ public class TestSpatial extends TestDb {
         stat.execute("INSERT INTO VECTORS(ID, GEOM, S) " +
                 "VALUES(0, 'POLYGON ((30 10, 40 40, 20 40, 10 20, 30 10))', 1)");
 
-        stat.executeQuery("select * from (select * from VECTORS) WHERE S=1 " +
+        ResultSet rs = stat.executeQuery("select * from (select * from VECTORS) WHERE S=1 " +
                 "AND GEOM && 'POLYGON ((30 10, 40 40, 20 40, 10 20, 30 10))'");
+        assertTrue(rs.next());
+        assertEquals(0, rs.getInt(1));
+        assertEquals(1, rs.getInt(3));
+        assertFalse(rs.next());
         conn.close();
         deleteDb("spatial");
     }

@@ -169,7 +169,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
 
     @Override
     public void add(SessionLocal session, Row row) {
-        MDBMap<SearchRow,Value> map = this.dataMap;
+        MDBMap<SearchRow,Value> map = getMap(session);
         SearchRow key = convertToKey(row, null);
         boolean checkRequired = needsUniqueCheck(row);
         if (checkRequired) {
@@ -204,7 +204,8 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
     public void remove(SessionLocal session, Row row) {
         SearchRow searchRow = convertToKey(row, null);
         try {
-            if (this.dataMap.remove(searchRow) == null) {
+            MDBMap<SearchRow,Value> map = getMap(session);
+            if (map.remove(searchRow) == null) {
                 StringBuilder builder = new StringBuilder();
                 getSQL(builder, TRACE_SQL_FLAGS).append(": ").append(row.getKey());
                 throw DbException.get(ErrorCode.ROW_NOT_FOUND_WHEN_DELETING_1, builder.toString());
@@ -230,13 +231,14 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
                         SearchRow last, boolean reverse) {
         SearchRow min = convertToKey(first, bigger ^ reverse);
         SearchRow max = convertToKey(last, !reverse);
-        MDBCursor<SearchRow, ?> cursor = this.dataMap.keyIterator(min, max, reverse);
+        MDBCursor<SearchRow, ?> cursor = getMap(session).keyIterator(min, max, reverse);
         return new SecondIndexCursor(session, cursor, this.mdbTable);
     }
 
     @Override
     public Cursor findFirstOrLast(SessionLocal session, boolean first) {
-        SearchRow key = first? this.dataMap.firstKey(): this.dataMap.lastKey();
+        MDBMap<SearchRow,Value> map = getMap(session);
+        SearchRow key = first? map.firstKey(): map.lastKey();
         if (key.getValue(columnIds[0]) != ValueNull.INSTANCE) {
             return new SingleRowCursor(this.mdbTable.getRow(session, key.getKey()));
         }
@@ -257,7 +259,8 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
     public double getCost(SessionLocal session, int[] masks, TableFilter[] filters, int filter,
                           SortOrder sortOrder, AllColumnsForPlan allColumnsSet, boolean isSelectCommand) {
         try {
-            return 10 * getCostRangeIndex(masks, this.dataMap.sizeAsLongMax(),
+            MDBMap<SearchRow,Value> map = getMap(session);
+            return 10 * getCostRangeIndex(masks, map.sizeAsLongMax(),
                     filters, filter, sortOrder, false, allColumnsSet, isSelectCommand);
         } catch (LmdbException e) {
             throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
@@ -267,12 +270,13 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
     @Override
     public void remove(SessionLocal session) {
         MDBTx t = (MDBTx) session.getTransaction();
-        t.removeMap(this.dataMap);
+        t.removeMap(getMap(session));
     }
 
     @Override
     public void truncate(SessionLocal session) {
-        this.dataMap.clear();
+        MDBMap<SearchRow,Value> map = getMap(session);
+        map.clear();
     }
 
     @Override
@@ -291,13 +295,14 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
 
     @Override
     public long getRowCount(SessionLocal session) {
-        return this.dataMap.sizeAsLong();
+        return getMap(session).sizeAsLong();
     }
 
     @Override
     public long getRowCountApproximation(SessionLocal session) {
         try {
-            return this.dataMap.sizeAsLongMax();
+            MDBMap<SearchRow,Value> map = getMap(session);
+            return map.sizeAsLongMax();
         } catch (LmdbException e) {
             throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
         }
@@ -323,9 +328,9 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
      */
     static final class SecondIndexCursor implements Cursor, AutoCloseable {
 
-        private final SessionLocal             session;
+        private final SessionLocal       session;
         private final MDBCursor<SearchRow, ?> it;
-        private final MDBTable             mdbTable;
+        private final MDBTable           mdbTable;
         private       SearchRow           current;
         private       Row                 row;
 
