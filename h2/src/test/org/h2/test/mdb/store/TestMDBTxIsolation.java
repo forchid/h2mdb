@@ -63,7 +63,7 @@ public class TestMDBTxIsolation extends TestBase {
         }
     }
 
-    private void testRepeatableRead() {
+    private void testRepeatableRead() throws Exception {
         for (int i = 0; i < 5; i++) {
             String fileName = prepareFile();
             try (MDBStore store = MDBStore.open(fileName)) {
@@ -74,11 +74,15 @@ public class TestMDBTxIsolation extends TestBase {
                 store.commit();
                 assertEquals("hi", map.get(1));
 
-                CountDownLatch repeatableReadSingle = new CountDownLatch(1);
+                CountDownLatch startReadSignal = new CountDownLatch(1);
+                CountDownLatch repeatableReadSignal = new CountDownLatch(1);
+                CountDownLatch commitSignal = new CountDownLatch(1);
                 CompletableFuture<Void> f = Utils.concRunAsync(() -> store.executeRead(() -> {
                     try {
+                        startReadSignal.await();
                         assertEquals("hi", map.get(1));
-                        repeatableReadSingle.await();
+                        commitSignal.countDown();
+                        repeatableReadSignal.await();
                         assertEquals("hi", map.get(1));
                     } catch (InterruptedException ignore) {
                         Thread.currentThread().interrupt();
@@ -87,9 +91,11 @@ public class TestMDBTxIsolation extends TestBase {
 
                 map.put(1, "Hello");
                 assertEquals("Hello", map.get(1));
+                startReadSignal.countDown();
+                commitSignal.await();
                 store.commit();
                 assertEquals("Hello", map.get(1));
-                repeatableReadSingle.countDown();
+                repeatableReadSignal.countDown();
 
                 f.join();
             }
@@ -107,12 +113,12 @@ public class TestMDBTxIsolation extends TestBase {
                 store.commit();
                 assertEquals("hi", map.get(1));
 
-                CountDownLatch repeatableReadSingle = new CountDownLatch(1);
+                CountDownLatch repeatableReadSignal = new CountDownLatch(1);
                 CompletableFuture<Void> f1 = Utils.concRunAsync(() -> store.executeRead(() -> {
                     try {
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
-                        repeatableReadSingle.await();
+                        repeatableReadSignal.await();
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
                     } catch (InterruptedException ignore) {
@@ -132,7 +138,7 @@ public class TestMDBTxIsolation extends TestBase {
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
                         commitSignal.countDown();
-                        repeatableReadSingle.await();
+                        repeatableReadSignal.await();
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
                     } catch (InterruptedException ignore) {
@@ -146,7 +152,7 @@ public class TestMDBTxIsolation extends TestBase {
                 assertEquals("Hello", map.get(1));
                 assertEquals("World", map.get(2));
                 assertEquals(2, map.size());
-                repeatableReadSingle.countDown();
+                repeatableReadSignal.countDown();
 
                 f2.join();
                 f1.join();

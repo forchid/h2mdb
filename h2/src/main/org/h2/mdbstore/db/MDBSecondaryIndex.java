@@ -12,7 +12,7 @@ import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexType;
 import org.h2.index.SingleRowCursor;
-import org.h2.mdbstore.MDBCursor;
+import org.h2.mdbstore.MDBKeyCursor;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBStore;
 import org.h2.mdbstore.tx.MDBTx;
@@ -97,7 +97,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         try {
             for (String bufferName : bufferNames) {
                 MDBMap<SearchRow, Value> map = openMap(bufferName);
-                MDBCursor<SearchRow, ?> iter = map.keyIterator();
+                MDBKeyCursor<SearchRow> iter = map.keyIterator();
                 if (iter.hasNext()) {
                     queue.offer(new Source(iter));
                 }
@@ -139,7 +139,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         to.copyFrom(row);
         to.setKey(Long.MAX_VALUE);
 
-        try (MDBCursor<SearchRow, ?> it = dataMap.keyIterator(from, to)) {
+        try (MDBKeyCursor<SearchRow> it = dataMap.keyIterator(from, to)) {
             while (it.hasNext()) {
                 SearchRow k = it.next();
                 if (newKey != k.getKey()) {
@@ -231,7 +231,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
                         SearchRow last, boolean reverse) {
         SearchRow min = convertToKey(first, bigger ^ reverse);
         SearchRow max = convertToKey(last, !reverse);
-        MDBCursor<SearchRow, ?> cursor = getMap(session).keyIterator(min, max, reverse);
+        MDBKeyCursor<SearchRow> cursor = getMap(session).keyIterator(min, max, reverse);
         return new SecondIndexCursor(session, cursor, this.mdbTable);
     }
 
@@ -329,12 +329,12 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
     static final class SecondIndexCursor implements Cursor, AutoCloseable {
 
         private final SessionLocal       session;
-        private final MDBCursor<SearchRow, ?> it;
+        private final MDBKeyCursor<SearchRow> it;
         private final MDBTable           mdbTable;
         private       SearchRow           current;
         private       Row                 row;
 
-        SecondIndexCursor(SessionLocal session, MDBCursor<SearchRow, ?> it, MDBTable mdbTable) {
+        SecondIndexCursor(SessionLocal session, MDBKeyCursor<SearchRow> it, MDBTable mdbTable) {
             this.session = session;
             this.it = it;
             this.mdbTable = mdbTable;
@@ -382,11 +382,11 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
 
     private static final class Source implements AutoCloseable {
 
-        private final MDBCursor<SearchRow, ?> iterator;
+        private final MDBKeyCursor<SearchRow> iterator;
 
         SearchRow currentRowData;
 
-        public Source(MDBCursor<SearchRow, ?> iterator) {
+        public Source(MDBKeyCursor<SearchRow> iterator) {
             assert iterator.hasNext();
             this.iterator = iterator;
             this.currentRowData = iterator.next();

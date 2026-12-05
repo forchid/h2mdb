@@ -6,6 +6,7 @@
 package org.h2.test.mdb.store;
 
 import org.h2.mdbstore.MDBCursor;
+import org.h2.mdbstore.MDBKeyCursor;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBStore;
 import org.h2.mvstore.type.DataType;
@@ -268,13 +269,13 @@ public class TestMDBStore extends TestBase {
             assertTrue(map.isVolatile());
             map.setVolatile(false);
             assertFalse(map.isVolatile());
-            map.put("1", "Hello");
-            assertEquals("Hello", map.get("1"));
+            map.put("1", "World");
+            assertEquals("World", map.get("1"));
             assertEquals(1, map.size());
             store.rollback();
 
-            assertNull(map.get("1"));
-            assertEquals(0, map.size());
+            assertEquals("Hello", map.get("1"));
+            assertEquals(1, map.size());
             assertTrue(map.isVolatile());
             store.rollback();
         }
@@ -296,7 +297,8 @@ public class TestMDBStore extends TestBase {
             assertFalse(map.isVolatile());
             map.setVolatile(true);
             assertTrue(map.isVolatile());
-            assertEquals("Hello", map.get("1"));
+            map.put("1", "World");
+            assertEquals("World", map.get("1"));
             assertEquals(1, map.size());
             store.rollback();
 
@@ -545,12 +547,14 @@ public class TestMDBStore extends TestBase {
             assertTrue(v.equals(s.openMap(volatileName)));
             s.commit();
 
-            assertTrue(v.equals(s.openMap(volatileName)));
+            assertFalse(v.equals(s.openMap(volatileName)));
+            s.rollback();
+
             Utils.concRunAsync(() -> s.executeRead(() -> {
                 MDBMap<String, Integer> v2 = s.openMap(volatileName);
                 assertTrue(v2.isVolatile());
                 assertNull(v2.get("Hello"));
-                assertTrue(v == v2);
+                assertFalse(v.equals(v2));
             })).join();
         }
     }
@@ -1135,7 +1139,7 @@ public class TestMDBStore extends TestBase {
                         break;
                 }
                 if (compareAll) {
-                    try (MDBCursor<Integer, ?> it = m.keyIterator(null)) {
+                    try (MDBKeyCursor<Integer> it = m.keyIterator(null)) {
                         for (Integer integer : map.keySet()) {
                             assertTrue(it.hasNext());
                             expected = integer;

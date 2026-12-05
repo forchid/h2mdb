@@ -90,12 +90,15 @@ public class FileLister {
         for (FilePath path : FilePath.get(dir).newDirectoryStream()) {
             boolean ok = false;
             String f = path.toString();
-            if (f.endsWith(Constants.SUFFIX_MV_FILE)) {
+            if (f.endsWith(Constants.SUFFIX_MV_FILE)
+                    || f.endsWith(Constants.SUFFIX_MDB_FILE)) {
                 ok = true;
             } else if (all) {
-                if (f.endsWith(Constants.SUFFIX_LOCK_FILE)) {
+                if (f.endsWith(Constants.SUFFIX_LOCK_FILE)
+                        || f.endsWith(Constants.SUFFIX_MDB_LOCK_FILE)) {
                     ok = true;
-                } else if (f.endsWith(Constants.SUFFIX_TEMP_FILE)) {
+                } else if (f.endsWith(Constants.SUFFIX_TEMP_FILE)
+                        || f.endsWith(Constants.SUFFIX_MDB_STORE_TEMP_FILE)) {
                     ok = true;
                 } else if (f.endsWith(Constants.SUFFIX_TRACE_FILE)) {
                     ok = true;

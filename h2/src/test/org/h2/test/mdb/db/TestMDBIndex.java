@@ -10,16 +10,18 @@ import org.h2.command.query.Select;
 import org.h2.test.TestBase;
 import org.h2.test.mdb.TestDbBase;
 import org.h2.tools.SimpleResultSet;
+import org.h2.util.IOUtils;
 import org.h2.value.ValueInteger;
 
 import java.sql.*;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Index tests.
+ * Index tests for MDB storage engine.
  */
 public class TestMDBIndex extends TestDbBase {
 
@@ -41,9 +43,9 @@ public class TestMDBIndex extends TestDbBase {
     @Override
     public void test() throws SQLException {
         deleteDb("index");
-        testOrderIndex();/*
+        testOrderIndex();
         testIndexTypes();
-        testHashIndexOnMemoryTable();
+        testHashIndexOnMemoryTable();/*
         testErrorMessage();
         testDuplicateKeyException();
         int to = config.lockTimeout;
@@ -125,25 +127,25 @@ public class TestMDBIndex extends TestDbBase {
     }
 
     private void testIndexTypes() throws SQLException {
-        Connection conn = getConnection("index");
-        stat = conn.createStatement();
-        for (String type : new String[] { "unique", "hash", "unique hash" }) {
-            stat.execute("create table test(id int)");
-            stat.execute("create " + type + " index idx_name on test(id)");
-            stat.execute("insert into test select x from system_range(1, 1000)");
-            ResultSet rs = stat.executeQuery("select * from test where id=100");
-            assertTrue(rs.next());
-            assertFalse(rs.next());
-            stat.execute("delete from test where id=100");
-            rs = stat.executeQuery("select * from test where id=100");
-            assertFalse(rs.next());
-            rs = stat.executeQuery("select min(id), max(id) from test");
-            assertTrue(rs.next());
-            assertEquals(1, rs.getInt(1));
-            assertEquals(1000, rs.getInt(2));
-            stat.execute("drop table test");
+        try (Connection conn = getConnection("index")) {
+            stat = conn.createStatement();
+            for (String type : new String[]{"unique", "hash", "unique hash"}) {
+                stat.execute("create table test(id int)");
+                stat.execute("create " + type + " index idx_name on test(id)");
+                stat.execute("insert into test select x from system_range(1, 1000)");
+                ResultSet rs = stat.executeQuery("select * from test where id=100");
+                assertTrue(rs.next());
+                assertFalse(rs.next());
+                stat.execute("delete from test where id=100");
+                rs = stat.executeQuery("select * from test where id=100");
+                assertFalse(rs.next());
+                rs = stat.executeQuery("select min(id), max(id) from test");
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1));
+                assertEquals(1000, rs.getInt(2));
+                stat.execute("drop table test");
+            }
         }
-        conn.close();
         deleteDb("index");
     }
 
@@ -677,17 +679,25 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testHashIndexOnMemoryTable() throws SQLException {
         reconnect();
-        stat.execute("drop table if exists hash_index_test");
-        stat.execute("create memory table hash_index_test as " +
-                "select x as id, x % 10 as data from (select *  from system_range(1, 100))");
-        stat.execute("create hash index idx2 on hash_index_test(data)");
-        assertEquals(10,
-                getValue("select count(*) from hash_index_test where data = 1"));
+        try {
+            stat.execute("drop table if exists hash_index_test");
+            stat.execute("create memory table hash_index_test as " +
+                    "select x as id, x % 10 as data from (select *  from system_range(1, 100))");
+            stat.execute("create hash index idx2 on hash_index_test(data)");
+            assertEquals(100,
+                    getValue("select count(*) from hash_index_test"));
+            assertEquals(1,
+                    getValue("select data from hash_index_test where id = 1"));
+            assertEquals(10,
+                    getValue("select count(*) from hash_index_test where data = 1"));
 
-        stat.execute("drop index idx2");
-        stat.execute("create unique hash index idx2 on hash_index_test(id)");
-        assertEquals(1,
-                getValue("select count(*) from hash_index_test where id = 1"));
+            stat.execute("drop index idx2");
+            stat.execute("create unique hash index idx2 on hash_index_test(id)");
+            assertEquals(1,
+                    getValue("select count(*) from hash_index_test where id = 1"));
+        } finally {
+            IOUtils.closeSilently(this.conn);
+        }
     }
 
     private int getValue(String sql) throws SQLException {

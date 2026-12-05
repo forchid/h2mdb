@@ -302,6 +302,30 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
+    public void removeChildrenAndResources(SessionLocal session) {
+        if (this.containsLargeObject) {
+            truncate(session);
+            super.database.getLobStorage().removeAllForTable(getId());
+            super.database.lockMeta(session);
+        }
+        super.database.getStore().removeTable(this);
+        super.removeChildrenAndResources(session);
+        // Remove scan index (at position 0 on the list) last
+        while (this.indexes.size() > 1) {
+            Index index = this.indexes.get(1);
+            index.remove(session);
+            if (index.getName() != null) {
+                super.database.removeSchemaObject(session, index);
+            }
+            // needed for session temporary indexes
+            this.indexes.remove(index);
+        }
+        this.indexes.clear();
+        close(session);
+        invalidate();
+    }
+
+    @Override
     public long getRowCount(SessionLocal session) {
         return this.primaryIndex.getRowCount(session);
     }

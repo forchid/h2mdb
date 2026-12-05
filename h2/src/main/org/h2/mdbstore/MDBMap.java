@@ -46,7 +46,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     private int state = STATE_NORMAL;
     private boolean volatileChanged;
     private final ThreadLocal<Boolean> dirty = ThreadLocal.withInitial(()->false);
-    private boolean readOnly;
+    // `local` is only set when this map is volatile and opened in read-only txn,
+    // so it can be shared by other txn.
+    private boolean local;
 
     // constructor for cloneIt()
     @SuppressWarnings("CopyConstructorMissesField")
@@ -134,6 +136,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public final Set<Entry<K, V>> entrySet() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return Collections.EMPTY_SET;
+        }
+
         return new AbstractSet<>() {
             @Override
             public Iterator<Entry<K, V>> iterator() {
@@ -209,6 +215,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      */
     @Override
     public final int size() {
+        if (isDummy()) {
+            return 0;
+        }
+
         long size = sizeAsLong();
         return size > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) size;
     }
@@ -216,6 +226,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public long sizeAsLong() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return 0;
+        }
+
         long size = 0;
         try (Cursor<?> cursor = openCursor(this.dbi)) {
             while (cursor.next()) {
@@ -238,7 +252,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     /**
      * Iterate over the all keys of this map.
      */
-    public MDBCursor<K, ?> keyIterator() {
+    public MDBKeyCursor<K> keyIterator() {
         return keyIterator(null, null);
     }
 
@@ -249,7 +263,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the iterator
      */
     @Override
-    public MDBCursor<K, ?> keyIterator(K from) {
+    public MDBKeyCursor<K> keyIterator(K from) {
         return keyIterator(from, null);
     }
 
@@ -260,7 +274,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param to the last key to return
      * @return the iterator
      */
-    public MDBCursor<K, ?> keyIterator(K from, K to) {
+    public MDBKeyCursor<K> keyIterator(K from, K to) {
         return doCursor(from, to, false, true, this.dbi);
     }
 
@@ -272,7 +286,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param reverse if true, iterate in reverse (descending) order
      * @return the iterator
      */
-    public MDBCursor<K, ?> keyIterator(K from, K to, boolean reverse) {
+    public MDBKeyCursor<K> keyIterator(K from, K to, boolean reverse) {
         return doCursor(from, to, reverse, true, this.dbi);
     }
 
@@ -282,13 +296,17 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param from the first key to return
      * @return the iterator
      */
-    public final MDBCursor<K, ?> keyIteratorReverse(K from) {
+    public final MDBKeyCursor<K> keyIteratorReverse(K from) {
         return doCursor(from, null, true, true, this.dbi);
     }
 
     @Override
     public K firstKey() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
+
         try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.first()) {
                 return readKey(cursor.key());
@@ -301,6 +319,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public K lastKey() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
+
         try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.last()) {
                 return readKey(cursor.key());
@@ -312,6 +334,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     public Entry<K, V> firstEntry() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
+
         try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.first()) {
                 K key = readKey(cursor.key());
@@ -325,6 +351,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     public Entry<K, V> lastEntry() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
+
         try (Cursor<?> cursor = openCursor(this.dbi)) {
             if (cursor.last()) {
                 K key = readKey(cursor.key());
@@ -386,6 +416,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public List<K> keyList() {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return Collections.emptyList();
+        }
+
         return new AbstractList<>() {
             @Override
             public K get(int index) {
@@ -413,7 +447,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @return the key
      */
     public final K getKey(long index) {
-        if (index < 0) {
+        if (index < 0 || isDummy()) {
             return null;
         }
 
@@ -442,7 +476,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      */
     public final long getKeyIndex(K key) {
         long i = -1;
-        if (key == null) {
+        if (key == null || isDummy()) {
             return i;
         }
 
@@ -474,6 +508,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     @Override
     public V get(Object key) {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
+
         Object value = doGet(key, this.dbi);
         return value == null? null: this.valueType.read(buffer(value));
     }
@@ -636,10 +674,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     @Override
     public boolean containsKey(Object key) {
-        if (key == null) {
+        checkStoreNotClosed();
+        if (key == null || isDummy()) {
             return false;
         }
-        checkStoreNotClosed();
         return doContainsKey(key, this.dbi);
     }
 
@@ -670,6 +708,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     private <B> K doGetMinMax(K key, boolean min, boolean excluding, Dbi<B> dbi) {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return null;
+        }
 
         KeyRange<B> keyRange;
         if (min) {
@@ -716,6 +757,9 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     private <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
         checkStoreNotClosed();
+        if (isDummy()) {
+            return new MDBCursor<>(onlyKey);
+        }
 
         KeyRange<B> keyRange;
         if (from == null && to == null) {
@@ -899,6 +943,28 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      */
     void setState(int state) {
         this.state = state;
+    }
+
+    void setLocal(boolean local) {
+        this.local = local;
+    }
+
+    boolean isLocal() {
+        return this.local;
+    }
+
+    boolean isDummy() {
+        return this.local && isVolatile() && currentTxn(this.dbi).isReadOnly();
+    }
+
+    @Override
+    public final boolean equals(Object o) {
+        return this == o;
+    }
+
+    @Override
+    public final int hashCode() {
+        return this.name == null? 37: this.name.hashCode();
     }
 
     /**

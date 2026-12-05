@@ -9,6 +9,7 @@ import org.lmdbjava.CursorIterable;
 
 import java.nio.ByteBuffer;
 import java.util.Iterator;
+import java.util.NoSuchElementException;
 
 /**
  * A cursor to iterate over elements in ascending or descending order.
@@ -16,7 +17,7 @@ import java.util.Iterator;
  * @param <K> the key type
  * @param <V> the value type
  */
-public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
+public class MDBCursor<K, V> implements MDBKeyCursor<K> {
 
     private final MDBMap<K, V> map;
     private final CursorIterable<?> cursor;
@@ -25,6 +26,14 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
 
     private K lastKey;
     private V lastValue;
+
+    MDBCursor(boolean onlyKey) {
+        this(null, null, onlyKey);
+    }
+
+    MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor) {
+        this(map, cursor, false);
+    }
 
     MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor, boolean onlyKey) {
         this.map = map;
@@ -35,6 +44,10 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
 
     @Override
     public boolean hasNext() {
+        if (this.map == null) {
+            return false;
+        }
+
         boolean failed = true;
         try {
             boolean h = this.iterator.hasNext();
@@ -47,6 +60,10 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
 
     @Override
     public K next() {
+        if (this.map == null) {
+            throw new NoSuchElementException();
+        }
+
         boolean failed = true;
         try {
             CursorIterable.KeyVal<?> item;
@@ -66,6 +83,10 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
 
     @Override
     public void remove() {
+        if (this.map == null) {
+            throw new UnsupportedOperationException("remove");
+        }
+
         boolean failed = true;
         try {
             this.iterator.remove();
@@ -92,14 +113,16 @@ public class MDBCursor<K, V> implements Iterator<K>, AutoCloseable {
      */
     public V getValue() {
         if (this.onlyKey) {
-            throw new UnsupportedOperationException();
+            throw new UnsupportedOperationException("onlyKey");
         }
         return lastValue;
     }
 
     @Override
     public void close() {
-        this.cursor.close();
+        if (this.cursor != null) {
+            this.cursor.close();
+        }
     }
 
 }

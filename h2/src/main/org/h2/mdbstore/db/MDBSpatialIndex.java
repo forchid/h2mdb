@@ -13,7 +13,7 @@ import org.h2.index.Cursor;
 import org.h2.index.IndexCondition;
 import org.h2.index.IndexType;
 import org.h2.index.SpatialIndex;
-import org.h2.mdbstore.MDBCursor;
+import org.h2.mdbstore.MDBKeyCursor;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.rtree.MDBRTreeMap;
 import org.h2.mdbstore.rtree.MDBRTreeMap.RTreeCursor;
@@ -169,7 +169,7 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
 
     @Override
     public Cursor find(SessionLocal session, SearchRow first, SearchRow last, boolean reverse) {
-        MDBCursor<Spatial, ?> cursor = reverse ?
+        MDBKeyCursor<Spatial> cursor = reverse ?
                 this.spatialMap.keyIteratorReverse(null) :
                 this.spatialMap.keyIterator(null);
         boolean failed = true;

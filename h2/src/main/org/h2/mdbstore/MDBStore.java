@@ -7,7 +7,6 @@
 package org.h2.mdbstore;
 
 import org.h2.engine.Constants;
-import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.type.*;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
@@ -94,7 +93,7 @@ public class MDBStore implements AutoCloseable {
                 throw new LmdbException("Failed to create the MDBStore file", e);
             }
         } else {
-            String lockName = this.fileName + ".flock";
+            String lockName = this.fileName + Constants.SUFFIX_MDB_LOCK_FILE;
             Path lockPath = new File(lockName).toPath();
             this.memFile = null;
             boolean failed = true;
@@ -486,22 +485,15 @@ public class MDBStore implements AutoCloseable {
 
         Map<String, MDBMap<?, ?>> localMaps = this.localMaps.get();
         Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator = null;
-        Txn<?> tx = local.root;
-        boolean readOnly = tx.isReadOnly();
         if (!localMaps.isEmpty()) {
-            Set<Map.Entry<String, MDBMap<?, ?>>> maps = localMaps.entrySet();
-            if (!readOnly) {
-                for (Map.Entry<String, MDBMap<?, ?>> item : maps) {
-                    MDBMap<?, ?> map = item.getValue();
-                    if (map.isVolatile() && !map.isDeleting()) {
-                        map.clear();
-                    }
-                }
-            }
-            mapIterator = maps.iterator();
+            // Note that here can't clear the volatile map for its
+            // content cross txn.
+            mapIterator = localMaps.entrySet().iterator();
         }
+        Txn<?> tx = local.root;
         tx.commit();
 
+        boolean readOnly = tx.isReadOnly();
         try {
             tx.close();
             while (mapIterator != null && mapIterator.hasNext()) {
@@ -513,7 +505,7 @@ public class MDBStore implements AutoCloseable {
                     // Here only the read-write txn reached.
                     this.sharedMaps.remove(name);
                     map.setDeleted();
-                } else {
+                } else if (!map.isLocal()) {
                     // An opening map(include volatile new map) into shared.
                     this.sharedMaps.put(name, map);
                 }
@@ -703,20 +695,20 @@ public class MDBStore implements AutoCloseable {
                 throw new StoreInterruptedException("Opening map interrupted", e);
             }
 
-            boolean failed = true, isShared = true;
+            boolean failed = true, isShared = true, readOnly = tx.isReadOnly();
             try {
                 @SuppressWarnings("unchecked")
                 M m = (M)getMap(name); // Check again!
                 if (m == null) {
                     boolean nativeCb = true;
                     Dbi<B> dbi;
-                    if (tx.isReadOnly()) dbi = env.openDbi(tx, nbs, comparator, nativeCb);
+                    if (readOnly) dbi = env.openDbi(tx, nbs, comparator, nativeCb);
                     else dbi = env.openDbi(tx, nbs, comparator, nativeCb, DbiFlags.MDB_CREATE);
                     c.put("dbi", dbi);
                     map = builder.create(this, c);
                     keyTypeWrapper.dataType = map.getKeyType();
-                    // Now caching the map in local, and put it into shared after tx commited or
-                    // remove it from local if tx rollback.
+                    // Now caching the map in local, and put it into shared after tx commited,
+                    // remove it from local if the tx rollback, also remove it if it's dummy.
                     localMaps.get().put(name, map);
                     isShared = false;
                 } else {
@@ -740,9 +732,11 @@ public class MDBStore implements AutoCloseable {
                 if (state == null) {
                     this.mapStates.put(name, map.getState());
                 } else {
-                    // Note that even if a volatile map, no need to clear it
-                    // for cleared or rollback in last tx.
                     map.setState(state);
+                    if (map.isVolatile()) {
+                        if (readOnly) map.setLocal(true);
+                        else map.clear();
+                    }
                 }
             }
         }
@@ -786,7 +780,7 @@ public class MDBStore implements AutoCloseable {
     public Set<String> getMapNames() {
         HashSet<String> set = new HashSet<>();
         checkNotClosed();
-        try (MDBCursor<String, ?> it = this.mapStates.keyIterator()) {
+        try (MDBKeyCursor<String> it = this.mapStates.keyIterator()) {
             while (it.hasNext()) {
                 set.add(it.next());
             }

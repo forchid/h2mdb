@@ -413,6 +413,12 @@ public class Constants {
     public static final String SUFFIX_LOCK_FILE = ".lock.db";
 
     /**
+     * The file name suffix of MDB file lock files that are used to make sure a
+     * database is open by only one process at any time.
+     */
+    public static final String SUFFIX_MDB_LOCK_FILE = ".flock";
+
+    /**
      * The file name suffix of a H2 version 1.1 database file.
      */
     public static final String SUFFIX_OLD_DATABASE_FILE = ".data.db";
