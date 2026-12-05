@@ -734,8 +734,11 @@ public class MDBStore implements AutoCloseable {
                 } else {
                     map.setState(state);
                     if (map.isVolatile()) {
-                        if (readOnly) map.setLocal(true);
-                        else map.clear();
+                        if (readOnly) {
+                            if (!map.isEmpty()) map.setLocal(true);
+                        } else {
+                            map.clear();
+                        }
                     }
                 }
             }

@@ -42,7 +42,7 @@ public class TestMDBStore extends TestBase {
     public static void main(String... a) throws Exception {
         org.h2.test.TestBase test = org.h2.test.TestBase.createCaller().init();
         test.config.traceTest = true;
-        test.config.big = true;
+        test.config.big = a.length > 0 && "big".equalsIgnoreCase(a[0]);
         test.testFromMain();
     }
 
@@ -66,6 +66,8 @@ public class TestMDBStore extends TestBase {
         testCustomMapType();
         testConcurrentOpen();
         testConcurrentOpenMap();
+        testOpenEmptyVolatileMap();
+        testOpenNotEmptyVolatileMap();
         testCursor();
         testCursorReverse();
         testMinMaxNextKey();
@@ -624,6 +626,121 @@ public class TestMDBStore extends TestBase {
                 assertTrue(m == f3.join());
                 assertEquals(11, counter.get());
             }
+        }
+    }
+
+    private void testOpenEmptyVolatileMap() {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
+        String volatileName = "test-v";
+        // Init the volatile map
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertFalse(map.isVolatile());
+            map.setVolatile(true);
+            assertTrue(map.isEmpty());
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeRead(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertTrue(map == map2);
+                assertTrue(map.isEmpty());
+                s.rollback();
+            }));
+            f.join();
+        }
+
+        // Open it in read-only txn.
+        try (MDBStore s = MDBStore.openRead(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertTrue(map.isVolatile());
+            assertTrue(map.isEmpty());
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeRead(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertTrue(map == map2);
+                assertTrue(map.isEmpty());
+                s.rollback();
+            }));
+            f.join();
+        }
+
+        // Open it in read-write txn.
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertTrue(map.isVolatile());
+            assertTrue(map.isEmpty());
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeWrite(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertTrue(map == map2);
+                assertTrue(map.isEmpty());
+                s.rollback();
+            }));
+            f.join();
+        }
+    }
+
+    private void testOpenNotEmptyVolatileMap() {
+        if (config.memory) {
+            return;
+        }
+
+        String fileName = prepareFile();
+        String volatileName = "test-v";
+        // Init the volatile map
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertFalse(map.isVolatile());
+            map.setVolatile(true);
+            map.put(1, "hi");
+            assertEquals("hi", map.get(1));
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeRead(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertTrue(map == map2);
+                assertEquals("hi", map.get(1));
+                s.rollback();
+            }));
+            f.join();
+        }
+
+        // Open it in read-only txn.
+        try (MDBStore s = MDBStore.openRead(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertTrue(map.isVolatile());
+            assertNull(map.get(1));
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeRead(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertFalse(map == map2);
+                assertNull(map.get(1));
+                s.rollback();
+            }));
+            f.join();
+        }
+
+        // Open it in read-write txn.
+        try (MDBStore s = MDBStore.open(fileName)) {
+            MDBMap<Integer, String> map = s.openMap(volatileName);
+            assertTrue(map.isVolatile());
+            assertNull(map.get(1));
+            s.commit();
+
+            CompletableFuture<Void> f = Utils.concRunAsync(()-> s.executeWrite(() -> {
+                MDBMap<Integer, String> map2 = s.openMap(volatileName);
+                assertTrue(map == map2);
+                assertNull(map.get(1));
+                s.rollback();
+            }));
+            f.join();
         }
     }
 

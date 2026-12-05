@@ -46,8 +46,8 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     private int state = STATE_NORMAL;
     private boolean volatileChanged;
     private final ThreadLocal<Boolean> dirty = ThreadLocal.withInitial(()->false);
-    // `local` is only set when this map is volatile and opened in read-only txn,
-    // so it can be shared by other txn.
+    // `local` is only set when this map is volatile, not empty and opened
+    // in read-only txn, so it can't be shared by other txn.
     private boolean local;
 
     // constructor for cloneIt()
@@ -872,7 +872,8 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     }
 
     /**
-     * Set the volatile flag of the map.
+     * Set the volatile flag of the map. There isn't any content in a volatile map
+     * when opening it, but it can have entries after a txn committed.
      *
      * @param isVolatile the volatile flag
      */
@@ -955,6 +956,18 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
     boolean isDummy() {
         return this.local && isVolatile() && currentTxn(this.dbi).isReadOnly();
+    }
+
+    @Override
+    public boolean isEmpty() {
+        try (Cursor<?> cursor = this.openCursor(this.dbi)) {
+            return !cursor.next();
+        }
+    }
+
+    @Override
+    public final String toString() {
+        return asString(this.name);
     }
 
     @Override
