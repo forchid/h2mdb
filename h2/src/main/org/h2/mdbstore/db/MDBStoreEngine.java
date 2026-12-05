@@ -12,12 +12,15 @@ import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
+import org.h2.expression.Expression;
 import org.h2.mdbstore.MDBStore;
 import org.h2.mdbstore.tx.MDBTx;
 import org.h2.mdbstore.tx.MDBTxEngine;
 import org.h2.message.DbException;
 import org.h2.mvstore.db.ValueDataType;
 import org.h2.mvstore.type.MetaType;
+import org.h2.result.ResultExternal;
+import org.h2.result.SortOrder;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.db.StoreEngine;
 import org.h2.storage.tx.Tx;
@@ -282,6 +285,14 @@ public class MDBStoreEngine implements StoreEngine {
     @Override
     public void setCacheSize(int kb) {
 
+    }
+
+    @Override
+    public ResultExternal createResultExternal(Database db, Expression[] expressions, boolean distinct,
+                                               int[] distinctIndexes, int visibleColumnCount, int resultColumnCount,
+                                               SortOrder sort) {
+        return MDBTempResult.of(db, expressions, distinct, distinctIndexes, visibleColumnCount,
+                resultColumnCount, sort);
     }
 
     /**

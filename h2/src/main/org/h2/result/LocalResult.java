@@ -16,7 +16,7 @@ import org.h2.engine.SysProperties;
 import org.h2.expression.Expression;
 import org.h2.expression.ExpressionColumn;
 import org.h2.message.DbException;
-import org.h2.mvstore.db.MVTempResult;
+import org.h2.storage.db.StoreEngine;
 import org.h2.table.Column;
 import org.h2.table.Table;
 import org.h2.util.Utils;
@@ -392,8 +392,10 @@ public class LocalResult implements ResultInterface, ResultTarget {
     }
 
     private void createExternalResult() {
-        external = MVTempResult.of(session.getDatabase(), expressions, distinct, distinctIndexes, visibleColumnCount,
-                resultColumnCount, sort);
+        Database db = session.getDatabase();
+        StoreEngine storeEngine = db.getStore();
+        external = storeEngine.createResultExternal(db, expressions, distinct,
+                distinctIndexes, visibleColumnCount, resultColumnCount, sort);
     }
 
     /**

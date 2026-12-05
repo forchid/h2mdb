@@ -16,7 +16,6 @@ import org.h2.value.ValueInteger;
 import java.sql.*;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -37,7 +36,9 @@ public class TestMDBIndex extends TestDbBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.diskResult = true;
+        test.testFromMain();
     }
 
     @Override

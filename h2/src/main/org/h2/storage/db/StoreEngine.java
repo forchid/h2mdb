@@ -7,8 +7,12 @@
 package org.h2.storage.db;
 
 import org.h2.command.ddl.CreateTableData;
+import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.engine.SessionLocal;
+import org.h2.expression.Expression;
+import org.h2.result.ResultExternal;
+import org.h2.result.SortOrder;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
 import org.h2.storage.tx.TxEngine;
@@ -206,5 +210,9 @@ public interface StoreEngine {
      * @param kb the maximum size in KB
      */
     void setCacheSize(int kb);
+
+    ResultExternal createResultExternal(Database db, Expression[] expressions, boolean distinct,
+                                        int[] distinctIndexes, int visibleColumnCount, int resultColumnCount,
+                                        SortOrder sort);
 
 }
