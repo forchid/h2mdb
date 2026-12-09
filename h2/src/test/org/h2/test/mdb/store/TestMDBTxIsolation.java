@@ -113,11 +113,13 @@ public class TestMDBTxIsolation extends TestBase {
                 store.commit();
                 assertEquals("hi", map.get(1));
 
+                CountDownLatch commitSignal = new CountDownLatch(2);
                 CountDownLatch repeatableReadSignal = new CountDownLatch(1);
                 CompletableFuture<Void> f1 = Utils.concRunAsync(() -> store.executeRead(() -> {
                     try {
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
+                        commitSignal.countDown();
                         repeatableReadSignal.await();
                         assertEquals("hi", map.get(1));
                         assertEquals(1, map.size());
@@ -131,7 +133,6 @@ public class TestMDBTxIsolation extends TestBase {
                 map.put(2, "World");
                 assertEquals(2, map.size());
                 CountDownLatch startSignal = new CountDownLatch(1);
-                CountDownLatch commitSignal = new CountDownLatch(1);
                 CompletableFuture<Void> f2 = Utils.concRunAsync(() -> store.executeRead(() -> {
                     try {
                         startSignal.await();
