@@ -3,7 +3,6 @@
  * and the EPL 1.0 (https://h2database.com/html/license.html).
  * Initial Developer: H2 Group
  */
-
 package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
@@ -50,7 +49,8 @@ public class MDBStoreEngine implements StoreEngine {
     /**
      * The store.
      */
-    private final MDBStore mdbStore;
+    //private
+    final MDBStore mdbStore;
     private final MDBTxEngine txEngine;
 
     private final AtomicInteger temporaryMapId = new AtomicInteger();
@@ -85,10 +85,9 @@ public class MDBStoreEngine implements StoreEngine {
         boolean failed = true;
         try {
             this.mdbStore = builder.lockTimeout(lockTimeout).open();
-            this.txEngine = new MDBTxEngine(this.mdbStore,
+            this.txEngine = new MDBTxEngine(db, this.mdbStore,
                     new MetaType<>(db, null),
-                    new ValueDataType(db, null),
-                    lockTimeout);
+                    new ValueDataType(db, null), lockTimeout);
             failed = false;
         } catch (LmdbException e) {
             throw convertLmdbException(e);
@@ -100,10 +99,6 @@ public class MDBStoreEngine implements StoreEngine {
     @Override
     public void init(RollbackListener listener) {
         // noop in LMDB
-    }
-
-    public MDBStore getMdbStore() {
-        return this.mdbStore;
     }
 
     @Override
@@ -187,16 +182,16 @@ public class MDBStoreEngine implements StoreEngine {
     }
 
     @Override
-    public void removeTemporaryMaps(BitSet objectIds) {
-        MDBStore store = this.mdbStore;
-        for (String name : store.getMapNames()) {
+    public void removeTemporaryMaps(SessionLocal session, BitSet objectIds) {
+        MDBTx tx = (MDBTx) session.getTransaction();
+        for (String name : tx.getMapNames()) {
             if (name.startsWith("temp.")) {
-                store.removeMap(name);
+                tx.removeMap(name);
             } else if (name.startsWith("table.") || name.startsWith("index.")) {
                 int start = name.indexOf('.') + 1;
                 int id = StringUtils.parseUInt31(name, start, name.length());
                 if (!objectIds.get(id)) {
-                    store.removeMap(name);
+                    tx.removeMap(name);
                 }
             }
         }
@@ -204,7 +199,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void flush() {
-        throw new UnsupportedOperationException();
+        // ok.
     }
 
     @Override

@@ -26,6 +26,7 @@ import org.h2.storage.db.StoreTable;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableType;
+import org.h2.util.IOUtils;
 import org.h2.util.Utils;
 import org.h2.value.DataType;
 import org.h2.value.TypeInfo;
@@ -74,13 +75,9 @@ public class MDBTable extends StoreTable {
         this.store = store;
         this.txEngine = store.getTransactionStore();
 
-        this.primaryIndex = new MDBPrimaryIndex(super.database, this, getId(),
+        this.primaryIndex = new MDBPrimaryIndex(data.session, this, getId(),
                 IndexColumn.wrap(getColumns()), IndexType.createScan(true));
         this.indexes = new CopyOnWriteArrayList<>(new Index[]{ this.primaryIndex });
-    }
-
-    MDBTxEngine getTransactionStore() {
-        return this.store.getTransactionStore();
     }
 
     public String getMapName() {
@@ -118,13 +115,15 @@ public class MDBTable extends StoreTable {
         MDBIndex<?,?> index;
         int mainIndexColumn = this.primaryIndex.getMainIndexColumn() != SearchRow.ROWID_INDEX
                                 ? SearchRow.ROWID_INDEX : getMainIndexColumn(indexType, cols);
-        if (database.isStarting()) {
+        boolean starting = super.database.isStarting();
+        if (starting) {
             // if index does exist as a separate map it can't be a delegate
-            if (this.txEngine.hasMap("index." + indexId)) {
+            MDBTx tx = (MDBTx)session.getTransaction();
+            if (tx.hasMap("index." + indexId)) {
                 // we can not reuse primary index
                 mainIndexColumn = SearchRow.ROWID_INDEX;
             }
-        } else if (primaryIndex.getRowCountMax() != 0) {
+        } else if (this.primaryIndex.getRowCountMax(session) != 0) {
             mainIndexColumn = SearchRow.ROWID_INDEX;
         }
 
@@ -132,13 +131,13 @@ public class MDBTable extends StoreTable {
             this.primaryIndex.setMainIndexColumn(mainIndexColumn);
             index = new MDBDelegateIndex(this, indexId, indexName, this.primaryIndex, indexType);
         } else if (indexType.isSpatial()) {
-            index = new MDBSpatialIndex(session.getDatabase(), this, indexId,
-                    indexName, cols, uniqueColumnCount, indexType);
+            index = new MDBSpatialIndex(session, this, indexId, indexName,
+                    cols, uniqueColumnCount, indexType);
         } else {
-            index = new MDBSecondaryIndex(session.getDatabase(), this, indexId,
-                    indexName, cols, uniqueColumnCount, indexType);
+            index = new MDBSecondaryIndex(session, this, indexId, indexName,
+                    cols, uniqueColumnCount, indexType);
         }
-        if (index.needRebuild()) {
+        if (!starting && index.needRebuild()) {
             rebuildIndex(session, index, indexName);
         }
         index.setTemporary(isTemporary());
@@ -157,16 +156,22 @@ public class MDBTable extends StoreTable {
 
     @Override
     public void removeRow(SessionLocal session, Row row) {
-        MDBTx t = (MDBTx)session.getTransaction();
-        long savepoint = t.setSavepoint();
+        // Here don't use the savepoint or nested tx for its poor perf
+        // in LMDB when batch removal.
+        List<Index> indexes = this.indexes;
+        int i = indexes.size(), n = i;
         try {
-            for (int i = indexes.size() - 1; i >= 0; i--) {
-                Index index = indexes.get(i);
+            while (i > 0) {
+                Index index = indexes.get(--i);
                 index.remove(session, row);
             }
         } catch (Throwable e) {
             try {
-                t.rollbackToSavepoint(savepoint);
+                // Do rollback.
+                while (i < n) {
+                    Index index = indexes.get(i++);
+                    index.add(session, row);
+                }
             } catch (Throwable nested) {
                 e.addSuppressed(nested);
             }
@@ -192,15 +197,22 @@ public class MDBTable extends StoreTable {
 
     @Override
     public void addRow(SessionLocal session, Row row) {
-        MDBTx t = (MDBTx)session.getTransaction();
-        long savepoint = t.setSavepoint();
+        // Here don't use the savepoint or nested tx for its poor perf
+        // in LMDB when batch insertion.
+        List<Index> indexes = this.indexes;
+        int i = 0;
         try {
-            for (Index index : this.indexes) {
+            for (Index index : indexes) {
                 index.add(session, row);
+                ++i;
             }
         } catch (Throwable e) {
             try {
-                t.rollbackToSavepoint(savepoint);
+                // Do rollback.
+                while (i > 0) {
+                    Index index = indexes.get(--i);
+                    index.remove(session, row);
+                }
             } catch (Throwable nested) {
                 e.addSuppressed(nested);
             }
@@ -218,15 +230,22 @@ public class MDBTable extends StoreTable {
     @Override
     public void updateRow(SessionLocal session, Row oldRow, Row newRow) {
         newRow.setKey(oldRow.getKey());
-        MDBTx t = (MDBTx)session.getTransaction();
-        long savepoint = t.setSavepoint();
+        // Here don't use the savepoint or nested tx for its poor perf
+        // in LMDB when batch insertion or removal.
+        List<Index> indexes = this.indexes;
+        int i = 0;
         try {
-            for (Index index : this.indexes) {
+            for (Index index : indexes) {
                 index.update(session, oldRow, newRow);
+                ++i;
             }
         } catch (Throwable e) {
             try {
-                t.rollbackToSavepoint(savepoint);
+                // Do rollback.
+                while (i > 0) {
+                    Index index = indexes.get(--i);
+                    index.update(session, newRow, oldRow);
+                }
             } catch (Throwable nested) {
                 e.addSuppressed(nested);
             }
@@ -467,26 +486,30 @@ public class MDBTable extends StoreTable {
         Index scan = getScanIndex(session);
         long remaining = scan.getRowCount(session);
         long total = remaining;
-        Cursor cursor = scan.find(session, null, null, false);
-        long i = 0;
-        MDBStoreEngine storeEngine = ((MDBStoreEngine)session.getDatabase().getStore());
-
         int bufferSize = (int) Math.min(total, super.database.getMaxMemoryRows() / 2);
         ArrayList<Row> buffer = new ArrayList<>(bufferSize);
-        String n = getName() + ':' + index.getName();
         ArrayList<String> bufferNames = Utils.newSmallArrayList();
-        while (cursor.next()) {
-            Row row = cursor.get();
-            buffer.add(row);
-            super.database.setProgress(DatabaseEventListener.STATE_CREATE_INDEX, n, i++, total);
-            if (buffer.size() >= bufferSize) {
-                dumpBufferIntoTempMap(index, buffer, storeEngine, bufferNames);
+        MDBStoreEngine storeEngine = ((MDBStoreEngine) session.getDatabase().getStore());
+
+        Cursor cursor = scan.find(session, null, null, false);
+        try {
+            long i = 0;
+            String n = getName() + ':' + index.getName();
+            while (cursor.next()) {
+                Row row = cursor.get();
+                buffer.add(row);
+                super.database.setProgress(DatabaseEventListener.STATE_CREATE_INDEX, n, i++, total);
+                if (buffer.size() >= bufferSize) {
+                    dumpBufferIntoTempMap(session, index, buffer, storeEngine, bufferNames);
+                }
+                remaining--;
             }
-            remaining--;
+        } finally {
+            IOUtils.closeSilently(cursor);
         }
         if (!bufferNames.isEmpty()) {
-            dumpBufferIntoTempMap(index, buffer, storeEngine, bufferNames);
-            index.addBufferedRows(bufferNames);
+            dumpBufferIntoTempMap(session, index, buffer, storeEngine, bufferNames);
+            index.addBufferedRows(session, bufferNames);
         } else {
             addRowsToIndex(session, buffer, index);
         }
@@ -495,11 +518,11 @@ public class MDBTable extends StoreTable {
         }
     }
 
-    private static void dumpBufferIntoTempMap(MDBIndex<?,?> index, ArrayList<Row> buffer,
+    private static void dumpBufferIntoTempMap(SessionLocal session, MDBIndex<?,?> index, ArrayList<Row> buffer,
                                               MDBStoreEngine storeEngine, ArrayList<String> bufferNames) {
         sortRows(buffer, index);
         String mapName = storeEngine.nextTemporaryMapName();
-        index.addRowsToBuffer(buffer, mapName);
+        index.addRowsToBuffer(session, buffer, mapName);
         bufferNames.add(mapName);
         buffer.clear();
     }

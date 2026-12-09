@@ -165,6 +165,7 @@ public final class Database implements DataHandler, CastDataProvider {
     private CompareMode compareMode;
     private String cluster = Constants.CLUSTERING_DISABLED;
     private boolean readOnly;
+    private final boolean remote;
     private DatabaseEventListener eventListener;
     private int maxMemoryRows = SysProperties.MAX_MEMORY_ROWS;
     private int lockMode;
@@ -218,6 +219,7 @@ public final class Database implements DataHandler, CastDataProvider {
             META_LOCK_DEBUGGING_STACK.remove();
         }
         String databaseName = ci.getName();
+        this.remote = ci.isRemote();
         this.dbSettings = ci.getDbSettings();
         this.compareMode = CompareMode.getInstance(null, 0);
         this.persistent = ci.isPersistent();
@@ -228,7 +230,7 @@ public final class Database implements DataHandler, CastDataProvider {
         this.cipher = cipher;
         this.autoServerMode = ci.getProperty("AUTO_SERVER", false);
         this.autoServerPort = ci.getProperty("AUTO_SERVER_PORT", 0);
-        pageSize = ci.getProperty("PAGE_SIZE", Constants.DEFAULT_PAGE_SIZE);
+        this.pageSize = ci.getProperty("PAGE_SIZE", Constants.DEFAULT_PAGE_SIZE);
         if (cipher != null && pageSize % FileEncrypt.BLOCK_SIZE != 0) {
             throw DbException.getUnsupportedException("CIPHER && PAGE_SIZE=" + pageSize);
         }
@@ -284,8 +286,8 @@ public final class Database implements DataHandler, CastDataProvider {
         if (persistent) {
             if (readOnly) {
                 if (traceLevelFile >= TraceSystem.DEBUG) {
-                    traceFile = Utils.getProperty("java.io.tmpdir", ".") + "/h2_" + System.currentTimeMillis()
-                            + Constants.SUFFIX_TRACE_FILE;
+                    traceFile = Utils.getProperty("java.io.tmpdir", ".")
+                            + "/h2_" + System.currentTimeMillis() + Constants.SUFFIX_TRACE_FILE;
                 } else {
                     traceFile = null;
                 }
@@ -356,7 +358,7 @@ public final class Database implements DataHandler, CastDataProvider {
             executeMeta();
             systemSession.commit(true);
             store.endLeftoverTransactions();
-            store.removeTemporaryMaps(objectIds);
+            store.removeTemporaryMaps(this.systemSession, this.objectIds);
             recompileInvalidViews();
             starting = false;
             if (!readOnly) {
@@ -370,9 +372,10 @@ public final class Database implements DataHandler, CastDataProvider {
                     addDatabaseObject(systemSession, setting);
                 }
             }
+            systemSession.commit(true);
 
             if (this.dbSettings.mdbStore) {
-                lobStorage = new MDBLobStorageMap(this);
+                lobStorage = new MDBLobStorageMap(this.lobSession);
             } else {
                 lobStorage = new LobStorageMap(this);
             }
@@ -1791,6 +1794,10 @@ public final class Database implements DataHandler, CastDataProvider {
         if (readOnly) {
             throw DbException.get(ErrorCode.DATABASE_IS_READ_ONLY);
         }
+    }
+
+    public boolean isRemote() {
+        return this.remote;
     }
 
     public boolean isReadOnly() {

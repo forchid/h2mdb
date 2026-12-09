@@ -9,7 +9,6 @@ import org.h2.command.query.AllColumnsForPlan;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexType;
-import org.h2.mdbstore.MDBMap;
 import org.h2.message.DbException;
 import org.h2.result.Row;
 import org.h2.result.RowFactory;
@@ -18,8 +17,6 @@ import org.h2.result.SortOrder;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableFilter;
-
-import java.util.List;
 
 /**
  * An index that delegates indexing to another index.
@@ -30,7 +27,7 @@ public final class MDBDelegateIndex extends MDBIndex<Long, SearchRow> {
 
     public MDBDelegateIndex(MDBTable table, int id, String name, MDBPrimaryIndex mainIndex, IndexType indexType) {
         super(table, id, name, IndexColumn.wrap(new Column[] { table.getColumn(mainIndex.getMainIndexColumn()) }),
-                1, indexType);
+                1, indexType, mainIndex.getMapName());
         if (id < 0) {
             throw DbException.getInternalError(name);
         }
@@ -40,21 +37,6 @@ public final class MDBDelegateIndex extends MDBIndex<Long, SearchRow> {
     @Override
     public RowFactory getRowFactory() {
         return this.mainIndex.getRowFactory();
-    }
-
-    @Override
-    public void addRowsToBuffer(List<Row> rows, String bufferName) {
-        throw DbException.getInternalError();
-    }
-
-    @Override
-    public void addBufferedRows(List<String> bufferNames) {
-        throw DbException.getInternalError();
-    }
-
-    @Override
-    public MDBMap<Long, SearchRow> getStoreMap() {
-        return this.mainIndex.getStoreMap();
     }
 
     @Override

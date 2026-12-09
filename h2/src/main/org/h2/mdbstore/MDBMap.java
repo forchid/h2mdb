@@ -50,7 +50,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     // in read-only txn, so it can't be shared by other txn.
     private boolean local;
 
-    // constructor for cloneIt()
+    // constructor for cloneIt() etc.
     @SuppressWarnings("CopyConstructorMissesField")
     protected MDBMap(MDBMap<K, V> source) {
         this(source.store, source.keyType, source.valueType, source.name, source.dbi);
@@ -105,16 +105,14 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     }
 
     <B> B writeKey(K key, Dbi<B> dbi) {
-        WriteBuffer buffer = new WriteBuffer(64);
-        buffer.clear();
+        WriteBuffer buffer = this.store.localBuffer();
         this.keyType.write(buffer, key);
         buffer.getBuffer().flip();
         return serializeKv(buffer, dbi);
     }
 
     <B> B writeValue(V value, Dbi<B> dbi) {
-        WriteBuffer buffer = new WriteBuffer(8192);
-        buffer.clear();
+        WriteBuffer buffer = this.store.localBuffer();
         this.valueType.write(buffer, value);
         buffer.getBuffer().flip();
         return serializeKv(buffer, dbi);
@@ -125,75 +123,22 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         if (this.store.getBufferClass() == byte[].class) {
             byte[] bytes = new byte[kvBuffer.limit()];
             kvBuffer.get(bytes);
-            return (B)bytes;
+            return (B) bytes;
         } else {
             ByteBuffer bb = ByteBuffer.allocateDirect(kvBuffer.limit());
             bb.put(kvBuffer.getBuffer()).flip();
-            return (B)bb;
+            return (B) bb;
         }
     }
 
     @Override
-    public final Set<Entry<K, V>> entrySet() {
+    public EntrySet<K, V> entrySet() {
         checkStoreNotClosed();
         if (isDummy()) {
-            return Collections.EMPTY_SET;
+            return new EmptyEntrySet<>();
+        } else {
+            return new EntrySet<>(this);
         }
-
-        return new AbstractSet<>() {
-            @Override
-            public Iterator<Entry<K, V>> iterator() {
-                Cursor<?> cursor = openCursor(MDBMap.this.dbi);
-                DataType<K> keyType = MDBMap.this.keyType;
-                DataType<V> valueType = MDBMap.this.valueType;
-
-                return new Iterator<>() {
-
-                    @Override
-                    public boolean hasNext() {
-                        boolean failed = true;
-                        try {
-                            boolean has = cursor.next();
-                            if (!has) cursor.close();
-                            failed = false;
-                            return has;
-                        } finally {
-                            if (failed) cursor.close();
-                        }
-                    }
-
-                    @Override
-                    public Entry<K, V> next() {
-                        boolean failed = true;
-                        try {
-                            K k = keyType.read(buffer(cursor.key()));
-                            V v = valueType.read(buffer(cursor.val()));
-                            Entry<K, V> item = new SimpleImmutableEntry<>(k, v);
-                            failed = false;
-                            return item;
-                        } finally {
-                            if (failed) cursor.close();
-                        }
-                    }
-
-                    @Override
-                    public void remove() {
-                        cursor.delete();
-                        MDBMap.this.markDirty();
-                    }
-                };
-            }
-
-            @Override
-            public int size() {
-                return MDBMap.this.size();
-            }
-
-            @Override
-            public boolean contains(Object o) {
-                return MDBMap.this.containsKey(o);
-            }
-        };
     }
 
     private <B> Cursor<B> openCursor(Dbi<B> dbi) {
@@ -214,7 +159,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @see #sizeAsLong()
      */
     @Override
-    public final int size() {
+    public int size() {
         if (isDummy()) {
             return 0;
         }
@@ -296,7 +241,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param from the first key to return
      * @return the iterator
      */
-    public final MDBKeyCursor<K> keyIteratorReverse(K from) {
+    public MDBKeyCursor<K> keyIteratorReverse(K from) {
         return doCursor(from, null, true, true, this.dbi);
     }
 
@@ -387,7 +332,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param key the key
      * @return the result
      */
-    public final K floorKey(K key) {
+    public K floorKey(K key) {
         return getMinMax(key, true, false);
     }
 
@@ -398,7 +343,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param key the key
      * @return the result
      */
-    public final K lowerKey(K key) {
+    public K lowerKey(K key) {
         return getMinMax(key, true, true);
     }
 
@@ -409,7 +354,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param key the key
      * @return the result
      */
-    public final K higherKey(K key) {
+    public K higherKey(K key) {
         return getMinMax(key, false, true);
     }
 
@@ -432,6 +377,11 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
             }
 
             @Override
+            public boolean isEmpty() {
+                return MDBMap.this.isEmpty();
+            }
+
+            @Override
             @SuppressWarnings("unchecked")
             public int indexOf(Object key) {
                 return (int) getKeyIndex((K) key);
@@ -446,7 +396,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param index the index
      * @return the key
      */
-    public final K getKey(long index) {
+    public K getKey(long index) {
         if (index < 0 || isDummy()) {
             return null;
         }
@@ -474,7 +424,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param key the key
      * @return the index
      */
-    public final long getKeyIndex(K key) {
+    public long getKeyIndex(K key) {
         long i = -1;
         if (key == null || isDummy()) {
             return i;
@@ -743,6 +693,10 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         return cursor(from, to, false);
     }
 
+    public final MDBCursor<K, V> cursor(K from, boolean reverse) {
+        return cursor(from, null, reverse);
+    }
+
     /**
      * Get a cursor to iterate over a number of keys and values in the latest version of this map.
      *
@@ -751,11 +705,11 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      * @param reverse if true, iterate in reverse (descending) order
      * @return the cursor
      */
-    public final MDBCursor<K, V> cursor(K from, K to, boolean reverse) {
+    public MDBCursor<K, V> cursor(K from, K to, boolean reverse) {
         return doCursor(from, to, reverse, false, this.dbi);
     }
 
-    private <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
+    protected <B> MDBCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
         checkStoreNotClosed();
         if (isDummy()) {
             return new MDBCursor<>(onlyKey);
@@ -792,10 +746,6 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
         } finally {
             if (failed) cursor.close();
         }
-    }
-
-    public final MDBCursor<K, V> cursor(K from, boolean reverse) {
-        return cursor(from, null, reverse);
     }
 
     @SuppressWarnings("unchecked")
@@ -877,7 +827,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      *
      * @param isVolatile the volatile flag
      */
-    public final void setVolatile(boolean isVolatile) {
+    public void setVolatile(boolean isVolatile) {
         int oldState = this.state;
         if (isVolatile != isVolatile(oldState)) {
             int newState = calcNewState(oldState, STATE_VOLATILE, isVolatile);
@@ -895,7 +845,7 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
      *
      * @return whether this map is volatile
      */
-    public final boolean isVolatile() {
+    public boolean isVolatile() {
         return isVolatile(this.state);
     }
 
@@ -955,7 +905,12 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     }
 
     boolean isDummy() {
-        return this.local && isVolatile() && currentTxn(this.dbi).isReadOnly();
+        if (this.local && isVolatile()) {
+            Txn<?> tx = currentTxn(this.dbi);
+            return tx.isReadOnly();
+        } else {
+            return false;
+        }
     }
 
     @Override
@@ -971,12 +926,12 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
     }
 
     @Override
-    public final boolean equals(Object o) {
+    public boolean equals(Object o) {
         return this == o;
     }
 
     @Override
-    public final int hashCode() {
+    public int hashCode() {
         return this.name == null? 37: this.name.hashCode();
     }
 
@@ -1187,6 +1142,133 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
             buff.get(data);
             return data;
         }
+    }
+
+    public static class EntrySet<K, V> extends AbstractSet<Entry<K, V>> {
+
+        final MDBMap<K, V> map;
+
+        EntrySet(MDBMap<K, V> map) {
+            this.map = map;
+        }
+
+        /**
+         * Create an empty entry set.
+         */
+        protected EntrySet() {
+            this(null);
+        }
+
+        @Override
+        public EntryIterator<K, V> iterator() {
+            return this.map == null?
+                    new EmptyEntryIterator<>():
+                    new EntryIterator<>(this);
+        }
+
+        @Override
+        public int size() {
+            return this.map == null? 0: this.map.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            try (EntryIterator<K, V> it = iterator()) {
+                return !it.hasNext();
+            }
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return this.map != null && this.map.containsKey(o);
+        }
+
+    }
+
+    static class EmptyEntrySet<K, V> extends EntrySet<K, V> {
+
+    }
+
+    public static class EntryIterator<K, V> implements Iterator<Entry<K, V>>, AutoCloseable {
+
+        final EntrySet<K, V> entrySet;
+        final Cursor<?> cursor;
+        private boolean closed;
+
+        EntryIterator(EntrySet<K, V> entrySet) {
+            this.entrySet = entrySet;
+            if (entrySet == null) this.cursor = null;
+            else this.cursor = entrySet.map.openCursor(entrySet.map.dbi);
+        }
+
+        protected EntryIterator() {
+            this(null);
+        }
+
+        /**
+         * Fetching a batch items.
+         * @return the batch
+         */
+        List<Entry<K, V>> fetch() {
+            if (hasNext()) {
+                List<Entry<K, V>> entries = new ArrayList<>(50);
+                int i = 0;
+                do {
+                    entries.add(next());
+                } while (++i < 50 && hasNext());
+                return entries;
+            } else {
+                return new ArrayList<>(0);
+            }
+        }
+
+        @Override
+        public boolean hasNext() {
+            if (this.cursor == null || this.closed) {
+                return false;
+            }
+
+            boolean failed = true;
+            try {
+                boolean has = this.cursor.next();
+                if (!has) close();
+                failed = false;
+                return has;
+            } finally {
+                if (failed) close();
+            }
+        }
+
+        @Override
+        public Entry<K, V> next() {
+            if (this.cursor == null || this.closed) {
+                throw new NoSuchElementException();
+            }
+
+            boolean failed = true;
+            try {
+                MDBMap<K, V> map = this.entrySet.map;
+                K k = map.keyType.read(buffer(this.cursor.key()));
+                V v = map.valueType.read(buffer(this.cursor.val()));
+                Entry<K, V> item = new SimpleImmutableEntry<>(k, v);
+                failed = false;
+                return item;
+            } finally {
+                if (failed) close();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (!this.closed && this.cursor != null) {
+                this.cursor.close();
+                this.closed = true;
+            }
+        }
+    }
+
+    static class EmptyEntryIterator<K, V> extends EntryIterator<K, V> {
+
     }
 
 }

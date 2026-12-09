@@ -7,9 +7,9 @@ package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.engine.Database;
+import org.h2.engine.SessionLocal;
 import org.h2.mdbstore.MDBMap;
-import org.h2.mdbstore.MDBStore;
-import org.h2.mdbstore.tx.MDBTxEngine;
+import org.h2.mdbstore.tx.MDBTx;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.StreamStore;
@@ -47,16 +47,6 @@ public final class MDBLobStorageMap implements LobStorageInterface {
 
     private static final boolean TRACE = false;
 
-    private final Database database;
-    final MDBStore mdbStore;
-    private final AtomicLong nextLobId = new AtomicLong(0);
-
-    /**
-     * The lob metadata map. It contains the mapping from the lob id
-     * (which is a long) to the blob metadata, including stream store id (which is a byte array).
-     */
-    private final MDBMap<Long, BlobMeta> lobMap;
-
     /**
      * The lob metadata map for temporary lobs. It contains the mapping from the lob id
      * (which is a long) to the stream store id (which is a byte array).
@@ -64,52 +54,65 @@ public final class MDBLobStorageMap implements LobStorageInterface {
      * Key: lobId (long)
      * Value: streamStoreId (byte[])
      */
-    private final MDBMap<Long, byte[]> tempLobMap;
+    private static final String tempLobMap = "tempLobMap";
 
     /**
      * The reference map. It is used to remove data from the stream store: if no
      * more entries for the given streamStoreId exist, the data is removed from
      * the stream store.
      */
-    private final MDBMap<BlobReference, Value> refMap;
+    private static final String refMap = "lobRef";
+
+    private final SessionLocal session;
+    private final Database database;
+    private final AtomicLong nextLobId = new AtomicLong(0);
 
     private final StreamStore streamStore;
 
     /**
-     * Open map used to store LOB metadata
-     * @param txStore containing map
+     * Open map used to store LOB metadata map. It contains the mapping from the lob id
+     * (which is a long) to the blob metadata, including stream store id (which is a byte array).
+     *
+     * @param tx the transaction
      * @return MDBMap instance
      */
-    public static MDBMap<Long, MDBLobStorageMap.BlobMeta> openLobMap(MDBTxEngine txStore) {
-        return txStore.openMap("lobMap", LongDataType.INSTANCE,
-                                                MDBLobStorageMap.BlobMeta.Type.INSTANCE);
+    public static MDBMap<Long, MDBLobStorageMap.BlobMeta> openLobMap(MDBTx tx) {
+        return tx.openMap("lobMap", LongDataType.INSTANCE, MDBLobStorageMap.BlobMeta.Type.INSTANCE);
     }
 
     /**
      * Open map used to store LOB data
-     * @param txStore containing map
+     * @param tx the transaction
      * @return MVMap instance
      */
-    public static MDBMap<Long, byte[]> openLobDataMap(MDBTxEngine txStore) {
-        return txStore.openMap("lobData", LongDataType.INSTANCE,
-                                                ByteArrayDataType.INSTANCE);
+    public static MDBMap<Long, byte[]> openLobDataMap(MDBTx tx) {
+        return tx.openMap("lobData", LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
     }
 
-    public MDBLobStorageMap(Database database) {
-        this.database = database;
-        MDBStoreEngine s = (MDBStoreEngine)database.getStore();
-        MDBTxEngine txStore = s.getTransactionStore();
-        this.mdbStore = s.getMdbStore();
+    static MDBMap<Long, byte[]> openTempLobMap(MDBTx tx) {
+        return tx.openMap(MDBLobStorageMap.tempLobMap,
+                LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
+    }
 
-        lobMap = openLobMap(txStore);
-        tempLobMap = txStore.openMap("tempLobMap", LongDataType.INSTANCE, ByteArrayDataType.INSTANCE);
-        refMap = txStore.openMap("lobRef", BlobReference.Type.INSTANCE, NullValueDataType.INSTANCE);
+    static MDBMap<BlobReference,Value> openRefMap(MDBTx tx) {
+        return tx.openMap(MDBLobStorageMap.refMap,
+                BlobReference.Type.INSTANCE, NullValueDataType.INSTANCE);
+    }
+
+    public MDBLobStorageMap(SessionLocal session) {
+        this.session = session;
+        this.database = session.getDatabase();
+
+        MDBTx tx = (MDBTx) session.getTransaction();
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        openRefMap(tx);
         /* The stream store data map.
          *
          * Key: stream store block id (long).
          * Value: data (byte[]).
          */
-        MDBMap<Long, byte[]> dataMap = openLobDataMap(txStore);
+        MDBMap<Long, byte[]> dataMap = openLobDataMap(tx);
         streamStore = new StreamStore(dataMap);
         // garbage collection of the last blocks
         if (!database.isReadOnly()) {
@@ -204,9 +207,10 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         long lobId = generateLobId();
         long length = streamStore.length(streamStoreId);
         final int tableId = LobStorageFrontend.TABLE_TEMP;
-        tempLobMap.put(lobId, streamStoreId);
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        openTempLobMap(tx).put(lobId, streamStoreId);
         BlobReference key = new BlobReference(streamStoreId, lobId);
-        refMap.put(key, ValueNull.INSTANCE);
+        openRefMap(tx).put(key, ValueNull.INSTANCE);
         ValueBlob lob = new ValueBlob(new LobDataDatabase(database, tableId, lobId), length);
         if (TRACE) {
             trace("create " + tableId + "/" + lobId);
@@ -229,6 +233,9 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         final int type = old.getValueType();
         final long oldLobId = lobData.getLobId();
         long octetLength = old.octetLength();
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
         // get source lob
         final byte[] streamStoreId;
         if (isTemporaryLob(lobData.getTableId())) {
@@ -247,7 +254,7 @@ public final class MDBLobStorageMap implements LobStorageInterface {
             lobMap.put(newLobId, value);
         }
         BlobReference refMapKey = new BlobReference(streamStoreId, newLobId);
-        refMap.put(refMapKey, ValueNull.INSTANCE);
+        openRefMap(tx).put(refMapKey, ValueNull.INSTANCE);
         LobDataDatabase newLobData = new LobDataDatabase(database, tableId, newLobId);
         ValueLob lob = type == Value.BLOB ? new ValueBlob(newLobData, octetLength)
                 : new ValueClob(newLobData, octetLength, old.charLength());
@@ -261,6 +268,9 @@ public final class MDBLobStorageMap implements LobStorageInterface {
     @Override
     public InputStream getInputStream(long lobId, long byteCount)
             throws IOException {
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
         byte[] streamStoreId = tempLobMap.get(lobId);
         if (streamStoreId == null) {
             BlobMeta value = lobMap.get(lobId);
@@ -275,6 +285,10 @@ public final class MDBLobStorageMap implements LobStorageInterface {
     @Override
     public InputStream getInputStream(long lobId, int tableId, long byteCount)
             throws IOException {
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+
         byte[] streamStoreId;
         if (isTemporaryLob(tableId)) {
             streamStoreId = tempLobMap.get(lobId);
@@ -290,9 +304,13 @@ public final class MDBLobStorageMap implements LobStorageInterface {
 
     @Override
     public void removeAllForTable(int tableId) {
-        if (this.mdbStore.isClosed()) {
+        if (this.database.getStore().isClosed()) {
             return;
         }
+
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
 
         if (isTemporaryLob(tableId)) {
             final Iterator<Long> iter = tempLobMap.keyIterator(0L);
@@ -339,6 +357,11 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         if (TRACE) {
             trace("remove " + tableId + "/" + lobId);
         }
+        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+        MDBMap<BlobReference,Value> refMap = openRefMap(tx);
+
         byte[] streamStoreId;
         if (isTemporaryLob(tableId)) {
             streamStoreId = tempLobMap.remove(lobId);
@@ -379,7 +402,8 @@ public final class MDBLobStorageMap implements LobStorageInterface {
     }
 
     private static boolean isTemporaryLob(int tableId) {
-        return tableId == LobStorageFrontend.TABLE_ID_SESSION_VARIABLE || tableId == LobStorageFrontend.TABLE_TEMP
+        return tableId == LobStorageFrontend.TABLE_ID_SESSION_VARIABLE
+                || tableId == LobStorageFrontend.TABLE_TEMP
                 || tableId == LobStorageFrontend.TABLE_RESULT;
     }
 

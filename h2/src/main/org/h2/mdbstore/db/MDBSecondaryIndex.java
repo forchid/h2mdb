@@ -7,14 +7,12 @@ package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.query.AllColumnsForPlan;
-import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexType;
 import org.h2.index.SingleRowCursor;
 import org.h2.mdbstore.MDBKeyCursor;
 import org.h2.mdbstore.MDBMap;
-import org.h2.mdbstore.MDBStore;
 import org.h2.mdbstore.tx.MDBTx;
 import org.h2.message.DbException;
 import org.h2.mvstore.db.NullValueDataType;
@@ -35,7 +33,7 @@ import java.util.PriorityQueue;
 import java.util.Queue;
 
 /**
- * An second index stored in a MDBStore.
+ * A second index stored in a MDBStore.
  */
 public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
 
@@ -43,45 +41,32 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
      * The multi-value table.
      */
     private final MDBTable mdbTable;
-    private final MDBMap<SearchRow, Value> dataMap;
 
-    public MDBSecondaryIndex(Database db, MDBTable table, int id, String indexName,
+    public MDBSecondaryIndex(SessionLocal session, MDBTable table, int id, String indexName,
                              IndexColumn[] columns, int uniqueColumnCount, IndexType indexType) {
-        super(table, id, indexName, columns, uniqueColumnCount, indexType);
+        super(table, id, indexName, columns, uniqueColumnCount, indexType, "index." + id);
         this.mdbTable = table;
-        if (!super.database.isStarting()) {
+        boolean starting = super.database.isStarting();
+        if (!starting) {
             checkIndexColumnTypes(columns);
         }
-        String mapName = "index." + getId();
         RowDataType keyType = getRowFactory().getRowDataType();
-        MDBTx t = this.mdbTable.getTransactionBegin();
-        boolean failed = true;
-        try {
-            this.dataMap = t.openMap(mapName, keyType, NullValueDataType.INSTANCE);
-            if (!keyType.equals(this.dataMap.getKeyType())) {
-                throw DbException.getInternalError(
-                        "Incompatible key type, expected " + keyType + " but got "
-                                + this.dataMap.getKeyType() + " for index " + indexName);
-            }
-            this.dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
-            if (!db.isStarting()) {
-                this.dataMap.clear();
-            }
-            t.commit();
-            failed = false;
-        } finally {
-            if (failed) t.rollback();
+        MDBTx tx = (MDBTx)session.getTransaction();
+        MDBMap<SearchRow, Value> dataMap = tx.openMap(this.mapName, keyType, NullValueDataType.INSTANCE);
+        if (!keyType.equals(dataMap.getKeyType())) {
+            throw DbException.getInternalError(
+                    "Incompatible key type, expected " + keyType + " but got "
+                            + dataMap.getKeyType() + " for index " + indexName);
+        }
+        dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
+        if (!starting) {
+            dataMap.clear();
         }
     }
 
     @Override
-    public MDBMap<SearchRow, Value> getStoreMap() {
-        return this.dataMap;
-    }
-
-    @Override
-    public void addRowsToBuffer(List<Row> rows, String bufferName) {
-        MDBMap<SearchRow, Value> map = openMap(bufferName);
+    public void addRowsToBuffer(SessionLocal session, List<Row> rows, String bufferName) {
+        MDBMap<SearchRow, Value> map = openMap(session, bufferName);
         for (Row row : rows) {
             SearchRow r = getRowFactory().createRow();
             r.copyFrom(row);
@@ -90,27 +75,28 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
     }
 
     @Override
-    public void addBufferedRows(List<String> bufferNames) {
+    public void addBufferedRows(SessionLocal session, List<String> bufferNames) {
         int buffersCount = bufferNames.size();
         Queue<Source> queue = new PriorityQueue<>(buffersCount,
                 new Source.Comparator(getRowFactory().getRowDataType()));
         try {
             for (String bufferName : bufferNames) {
-                MDBMap<SearchRow, Value> map = openMap(bufferName);
+                MDBMap<SearchRow, Value> map = openMap(session, bufferName);
                 MDBKeyCursor<SearchRow> iter = map.keyIterator();
                 if (iter.hasNext()) {
                     queue.offer(new Source(iter));
                 }
             }
 
+            MDBMap<SearchRow, Value> dataMap = getMap(session);
             while (!queue.isEmpty()) {
                 Source s = queue.poll();
                 SearchRow row = s.next();
 
                 if (needsUniqueCheck(row)) {
-                    checkUnique(this.dataMap, row, Long.MIN_VALUE);
+                    checkUnique(dataMap, row, Long.MIN_VALUE);
                 }
-                this.dataMap.put(row, ValueNull.INSTANCE);
+                dataMap.put(row, ValueNull.INSTANCE);
 
                 if (s.hasNext()) {
                     queue.offer(s);
@@ -122,9 +108,9 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
                     queue.poll().close();
                 }
             } finally {
-                MDBStore mdbStore = getMdbStore();
+                MDBTx tx = (MDBTx) session.getTransaction();
                 for (String tempMapName : bufferNames) {
-                    mdbStore.removeMap(tempMapName);
+                    tx.removeMap(tempMapName);
                 }
             }
         }
@@ -151,10 +137,6 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
                 }
             }
         }
-    }
-
-    private MDBStore getMdbStore() {
-        return ((MDBStoreEngine)super.database.getStore()).getMdbStore();
     }
 
     @Override
@@ -284,37 +266,14 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         return true;
     }
 
-    @Override
-    public boolean needRebuild() {
-        try {
-            return this.dataMap.sizeAsLongMax() == 0;
-        } catch (LmdbException e) {
-            throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
-        }
-    }
-
-    @Override
-    public long getRowCount(SessionLocal session) {
-        return getMap(session).sizeAsLong();
-    }
-
-    @Override
-    public long getRowCountApproximation(SessionLocal session) {
-        try {
-            MDBMap<SearchRow,Value> map = getMap(session);
-            return map.sizeAsLongMax();
-        } catch (LmdbException e) {
-            throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
-        }
-    }
-
-    private MDBMap<SearchRow,Value> openMap(String mapName) {
+    private MDBMap<SearchRow,Value> openMap(SessionLocal session, String mapName) {
         RowDataType keyType = getRowFactory().getRowDataType();
         MDBMap.Builder<SearchRow,Value> builder = new MDBMap.Builder<SearchRow,Value>()
                                                 .singleWriter()
                                                 .keyType(keyType)
                                                 .valueType(NullValueDataType.INSTANCE);
-        MDBMap<SearchRow, Value> map = getMdbStore().openMap(mapName, builder);
+        MDBTx tx = (MDBTx) session.getTransaction();
+        MDBMap<SearchRow, Value> map = tx.openMap(mapName, builder);
         if (!keyType.equals(map.getKeyType())) {
             throw DbException.getInternalError(
                     "Incompatible key type, expected " + keyType + " but got "

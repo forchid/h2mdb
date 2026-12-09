@@ -25,19 +25,24 @@ public class MDBRTreeMap<V> extends MDBMap<Spatial, V> {
      * The spatial key type.
      */
     private final SpatialDataType keyType;
-
-    private boolean quadraticSplit;
+    private final MDBMap<Spatial, V> base;
 
     public MDBRTreeMap(Map<String, Object> config, SpatialDataType keyType, DataType<V> valueType) {
         super(config, keyType, valueType);
         this.keyType = keyType;
-        this.quadraticSplit = Boolean.parseBoolean(String.valueOf(config.get("quadraticSplit")));
+        this.base = null;
+    }
+
+    public MDBRTreeMap(MDBMap<Spatial, V> base) {
+        super(base);
+        this.base = base;
+        this.keyType = (SpatialDataType)base.getKeyType();
     }
 
     private MDBRTreeMap(MDBRTreeMap<V> source) {
         super(source);
         this.keyType = source.keyType;
-        this.quadraticSplit = source.quadraticSplit;
+        this.base = null;
     }
 
     @Override
@@ -77,13 +82,16 @@ public class MDBRTreeMap<V> extends MDBMap<Spatial, V> {
         super.put(key, value);
     }
 
-    @SuppressWarnings("unused")
-    public boolean isQuadraticSplit() {
-        return quadraticSplit;
+    @Override
+    public void setVolatile(boolean isVolatile) {
+        if (this.base == null) super.setVolatile(isVolatile);
+        else this.base.setVolatile(isVolatile);
     }
 
-    public void setQuadraticSplit(boolean quadraticSplit) {
-        this.quadraticSplit = quadraticSplit;
+    @Override
+    public boolean isVolatile() {
+        if (this.base == null) return super.isVolatile();
+        else return this.base.isVolatile();
     }
 
     /**

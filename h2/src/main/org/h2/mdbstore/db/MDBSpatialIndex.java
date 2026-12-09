@@ -7,7 +7,6 @@ package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.query.AllColumnsForPlan;
-import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexCondition;
@@ -34,7 +33,6 @@ import org.h2.value.ValueNull;
 import org.lmdbjava.LmdbException;
 
 import java.util.Iterator;
-import java.util.List;
 
 import static org.h2.util.geometry.GeometryUtils.*;
 
@@ -47,12 +45,11 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
      * The multi-value table.
      */
     final MDBTable mdbTable;
-    private final MDBRTreeMap<Value> spatialMap;
 
     /**
      * Constructor.
      *
-     * @param db the database
+     * @param session the current session
      * @param table the table instance
      * @param id the index id
      * @param indexName the index name
@@ -60,9 +57,9 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
      * @param uniqueColumnCount count of unique columns (0 or 1)
      * @param indexType the index type (only spatial index)
      */
-    public MDBSpatialIndex(Database db, MDBTable table, int id, String indexName, IndexColumn[] columns,
-                           int uniqueColumnCount, IndexType indexType) {
-        super(table, id, indexName, columns, uniqueColumnCount, indexType);
+    public MDBSpatialIndex(SessionLocal session, MDBTable table, int id, String indexName,
+                           IndexColumn[] columns, int uniqueColumnCount, IndexType indexType) {
+        super(table, id, indexName, columns, uniqueColumnCount, indexType, "index." + id);
         if (columns.length != 1) {
             throw DbException.getUnsupportedException("Can only index one column");
         }
@@ -84,35 +81,16 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
         if (!super.database.isStarting()) {
             checkIndexColumnTypes(columns);
         }
-        String mapName = "index." + getId();
-        MDBRTreeMap.Builder<Value> mapBuilder = new MDBRTreeMap.Builder<Value>()
+
+        MDBRTreeMap.Builder<Value> mapBuilder = createMapBuilder();
+        MDBTx tx = (MDBTx)session.getTransaction();
+        MDBMap<Spatial, Value> spatialMap = tx.openMap(this.mapName, mapBuilder);
+        spatialMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
+    }
+
+    static MDBRTreeMap.Builder<Value> createMapBuilder() {
+        return new MDBRTreeMap.Builder<Value>()
                 .valueType(NullValueDataType.INSTANCE);
-        boolean failed = true;
-        MDBTx t = this.mdbTable.getTransactionBegin();
-        try {
-            MDBStoreEngine storeEngine = (MDBStoreEngine) db.getStore();
-            this.spatialMap = storeEngine.getMdbStore().openMap(mapName, mapBuilder);
-            this.spatialMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
-            t.commit();
-            failed = false;
-        } finally {
-            if (failed) t.rollback();
-        }
-    }
-
-    @Override
-    public MDBMap<Spatial, Value> getStoreMap() {
-        return this.spatialMap;
-    }
-
-    @Override
-    public void addRowsToBuffer(List<Row> rows, String bufferName) {
-        throw DbException.getInternalError();
-    }
-
-    @Override
-    public void addBufferedRows(List<String> bufferNames) {
-        throw DbException.getInternalError();
     }
 
     @Override
@@ -121,8 +99,18 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
     }
 
     @Override
+    public MDBRTreeMap<Value> getMap(SessionLocal session) {
+        MDBMap<Spatial, Value> map = super.getMap(session);
+        if (map instanceof MDBRTreeMap) {
+            return (MDBRTreeMap<Value>)map;
+        } else {
+            return new MDBRTreeMap<>(map);
+        }
+    }
+
+    @Override
     public void add(SessionLocal session, Row row) {
-        MDBMap<Spatial, Value> map = getMap(session);
+        MDBRTreeMap<Value> map = getMap(session);
         SpatialKey key = getKey(row);
 
         if (key.isNull()) {
@@ -130,7 +118,7 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
         }
 
         if (super.uniqueColumnColumn > 0) {
-            try (RTreeCursor<Value> cursor = this.spatialMap.findContainedKeys(key)) {
+            try (RTreeCursor<Value> cursor = map.findContainedKeys(key)) {
                 Iterator<Spatial> it = new SpatialKeyIterator(map, cursor);
                 while (it.hasNext()) {
                     Spatial k = it.next();
@@ -169,12 +157,11 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
 
     @Override
     public Cursor find(SessionLocal session, SearchRow first, SearchRow last, boolean reverse) {
-        MDBKeyCursor<Spatial> cursor = reverse ?
-                this.spatialMap.keyIteratorReverse(null) :
-                this.spatialMap.keyIterator(null);
+        MDBRTreeMap<Value> map = getMap(session);
+        MDBKeyCursor<Spatial> cursor = reverse?
+                map.keyIteratorReverse(null): map.keyIterator(null);
         boolean failed = true;
         try {
-            MDBMap<Spatial, Value> map = getMap(session);
             SpatialKeyIterator it = new SpatialKeyIterator(map, cursor);
             Cursor c = new SpatialIndexCursor(session, it, this.mdbTable);
             failed = false;
@@ -191,8 +178,8 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
             return find(session, first, last, reverse);
         }
 
-        MDBMap<Spatial, Value> map = getMap(session);
-        Iterator<Spatial> cursor = this.spatialMap.findIntersectingKeys(getKey(intersection));
+        MDBRTreeMap<Value> map = getMap(session);
+        Iterator<Spatial> cursor = map.findIntersectingKeys(getKey(intersection));
         boolean failed = true;
         try {
             Iterator<Spatial> it = new SpatialKeyIterator(map, cursor);
@@ -218,7 +205,7 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
                 return Long.MAX_VALUE;
             }
         }
-        return 10 * getCostRangeIndex(masks, this.spatialMap.sizeAsLongMax(), filters, filter,
+        return 10 * getCostRangeIndex(masks, getMap(session).sizeAsLongMax(), filters, filter,
                 sortOrder, true, allColumnsSet, isSelectCommand);
     }
 
@@ -233,15 +220,6 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
     public void truncate(SessionLocal session) {
         MDBMap<Spatial, Value> map = getMap(session);
         map.clear();
-    }
-
-    @Override
-    public boolean needRebuild() {
-        try {
-            return this.spatialMap.sizeAsLongMax() == 0;
-        } catch (LmdbException e) {
-            throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
-        }
     }
 
     @Override

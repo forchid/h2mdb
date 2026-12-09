@@ -2,8 +2,9 @@ package org.h2.mdbstore.tx;
 
 import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBSession;
+import static org.h2.mdbstore.tx.MDBTxEngine.*;
 import org.h2.mvstore.type.DataType;
-import org.h2.result.SearchRow;
 import org.h2.storage.StoreMap;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
@@ -13,6 +14,7 @@ import org.lmdbjava.LmdbException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -107,16 +109,17 @@ public class MDBTx implements Tx {
      */
     private volatile boolean notificationRequested;
 
-
     /**
      * Map of transactional maps for this transaction
      */
-    private final Map<Integer, StoreMap<?,?>> transactionMaps = new HashMap<>();
+    private final Map<String, MDBMap<?,?>> transactionMaps = new HashMap<>();
 
     /**
      * The current isolation level.
      */
     final IsolationLevel isolationLevel;
+
+    MDBSession mdbSession;
 
     MDBTx(MDBTxEngine txEngine, int transactionId, long sequenceNum, int status, int timeoutMillis,
           int ownerId, IsolationLevel isolationLevel, RollbackListener listener) {
@@ -139,13 +142,8 @@ public class MDBTx implements Tx {
     @Override
     public void commit() {
         assert !this.txEngine.isTransactionClosed(this.transactionId);
-        int lastState = setStatus(STATUS_COMMITTED);
-        boolean hasChanges = hasChanges();
-        int previousStatus = getStatus(lastState);
-        boolean wasActive = isActive(previousStatus);
-        if (wasActive && hasChanges) {
-            this.txEngine.commit(this);
-        }
+        setStatus(STATUS_COMMITTED);
+        this.txEngine.commit(this);
         markTransactionEnd();
         close(null);
     }
@@ -158,9 +156,7 @@ public class MDBTx implements Tx {
         try {
             int lastState = setStatus(STATUS_ROLLED_BACK);
             wasActive = isActive(getStatus(lastState));
-            if (hasChanges()) {
-                this.txEngine.rollback(this);
-            }
+            this.txEngine.rollback(this);
         } catch (Throwable e) {
             if (wasActive) {
                 ex = e;
@@ -175,12 +171,17 @@ public class MDBTx implements Tx {
 
     @Override
     public long setSavepoint() {
-        return this.txEngine.setSavepoint();
+        if (this.mdbSession == null) {
+            return this.txEngine.setSavepoint();
+        } else {
+            return this.mdbSession.setSavepoint();
+        }
     }
 
     @Override
     public void rollbackToSavepoint(long savepointId) {
-        this.txEngine.rollbackToSavepoint(savepointId);
+        if (this.mdbSession == null) this.txEngine.rollbackToSavepoint(savepointId);
+        else this.mdbSession.rollbackToSavepoint(savepointId);
     }
 
     @Override
@@ -205,7 +206,8 @@ public class MDBTx implements Tx {
 
     @Override
     public boolean hasChanges() {
-        return this.txEngine.hasChanges();
+        if (this.mdbSession == null) return this.txEngine.hasChanges();
+        else return this.mdbSession.hasChanges();
     }
 
     @Override
@@ -249,11 +251,53 @@ public class MDBTx implements Tx {
     public void setTimeoutMillis(int timeoutMillis) {
         this.timeoutMillis = timeoutMillis > 0 ?
                 timeoutMillis : this.txEngine.timeoutMillis;
+        if (this.mdbSession != null) {
+            this.mdbSession.setLockTimeout(this.timeoutMillis);
+        }
+    }
+
+    @Override
+    public <K, V> MDBMap<K, V> openMap(String name) {
+        return openMap(name, null, null);
     }
 
     @Override
     public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
-        return this.txEngine.openMap(name, keyType, valueType);
+        Map<String, MDBMap<?, ?>> txMaps = this.transactionMaps;
+        @SuppressWarnings("unchecked")
+        MDBMap<K, V> map = (MDBMap<K, V>)txMaps.get(name);
+        if (map != null) {
+            return map;
+        }
+
+        MDBSession session = this.mdbSession;
+        @SuppressWarnings("unchecked")
+        MDBMap<String, DataType<?>> r = (MDBMap<String, DataType<?>>)txMaps.get(TYPE_REGISTRY_NAME);
+        if (r == null) {
+            r = this.txEngine.openTypeRegistry(session);
+            txMaps.put(r.getName(), r);
+        }
+        MDBTxEngine.TxMapBuilder<K, V> builder = this.txEngine.createTxMapBuilder(r, keyType, valueType);
+
+        if (session == null) map = this.txEngine.openMap(name, builder);
+        else map = session.openMap(name, builder);
+        txMaps.put(name, map);
+
+        return map;
+    }
+
+    public <M extends MDBMap<K, V>, K, V> MDBMap<K, V> openMap(String name, MDBMap.MapBuilder<M, K, V> builder) {
+        @SuppressWarnings("unchecked")
+        MDBMap<K, V> map = (MDBMap<K, V>)this.transactionMaps.get(name);
+        if (map != null) {
+            return map;
+        }
+
+        if (this.mdbSession == null) map = this.txEngine.openMap(name, builder);
+        else map = this.mdbSession.openMap(name, builder);
+        this.transactionMaps.put(name, map);
+
+        return map;
     }
 
     void notifyAllWaitingTransactions() {
@@ -376,8 +420,41 @@ public class MDBTx implements Tx {
                 STATUS_NAMES[status] : "UNKNOWN_STATUS_" + status;
     }
 
+    public void removeMap(String name) {
+        if (this.mdbSession == null) {
+            this.txEngine.removeMap(name);
+        } else {
+            this.mdbSession.removeMap(name);
+        }
+        this.transactionMaps.remove(name);
+    }
+
     public <K, V> void removeMap(MDBMap<K, V> map) {
-        this.txEngine.removeMap(map);
+        if (this.mdbSession == null) {
+            this.txEngine.removeMap(map);
+        } else {
+            this.mdbSession.removeMap(map);
+        }
+        this.transactionMaps.remove(map.getName());
+    }
+
+    public boolean hasMap(String name) {
+        if (this.transactionMaps.containsKey(name)) {
+            return true;
+        }
+        if (this.mdbSession == null) {
+            return this.txEngine.hasMap(name);
+        } else {
+            return this.mdbSession.hasMap(name);
+        }
+    }
+
+    public Set<String> getMapNames() {
+        if (this.mdbSession == null) {
+            return this.txEngine.getMapNames();
+        } else {
+            return this.mdbSession.getMapNames();
+        }
     }
 
 }

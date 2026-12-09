@@ -156,4 +156,16 @@ public interface Tx {
      */
     <K, V> Map<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType);
 
+    /**
+     * Open a data map.
+     *
+     * @param <K> the key type
+     * @param <V> the value type
+     * @param name the name of the map
+     * @return the transaction map
+     */
+     default <K, V> Map<K, V> openMap(String name) {
+         return openMap(name, null, null);
+     }
+
 }

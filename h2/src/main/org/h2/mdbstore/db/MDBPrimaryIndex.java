@@ -7,7 +7,6 @@ package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.query.AllColumnsForPlan;
-import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
 import org.h2.index.IndexType;
@@ -15,14 +14,12 @@ import org.h2.index.SingleRowCursor;
 import org.h2.mdbstore.MDBCursor;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.tx.MDBTx;
-import org.h2.mdbstore.tx.MDBTxEngine;
 import org.h2.message.DbException;
 import org.h2.mvstore.db.RowDataType;
 import org.h2.mvstore.type.LongDataType;
 import org.h2.result.Row;
 import org.h2.result.SearchRow;
 import org.h2.result.SortOrder;
-import org.h2.storage.tx.Tx;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableFilter;
@@ -32,7 +29,6 @@ import org.h2.value.ValueLob;
 import org.lmdbjava.LmdbException;
 
 import java.math.BigDecimal;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -42,34 +38,23 @@ import java.util.concurrent.atomic.AtomicLong;
 public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
     private final MDBTable mdbTable;
-    private final String mapName;
-    private final MDBMap<Long, SearchRow> dataMap;
 
     private final AtomicLong lastKey = new AtomicLong();
     private int mainIndexColumn = SearchRow.ROWID_INDEX;
 
-    public MDBPrimaryIndex(Database db, MDBTable table, int id, IndexColumn[] columns, IndexType indexType) {
-        super(table, id, table.getName() + "_DATA", columns, 0, indexType);
+    public MDBPrimaryIndex(SessionLocal session, MDBTable table, int id, IndexColumn[] columns, IndexType indexType) {
+        super(table, id, table.getName() + "_DATA", columns, 0, indexType, "table." + id);
         this.mdbTable = table;
         RowDataType valueType = table.getRowFactory().getRowDataType();
-        this.mapName = "table." + getId();
 
-        Tx tx = table.getTransactionBegin();
-        boolean failed = true;
-        try {
-            MDBTxEngine txEngine = table.getTransactionStore();
-            this.dataMap = txEngine.openMap(this.mapName, LongDataType.INSTANCE, valueType);
-            if (!db.isStarting()) {
-                this.dataMap.clear();
-            }
-            this.dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
-            Long k = this.dataMap.lastKey();
-            this.lastKey.set(k == null ? 0 : k);
-            tx.commit();
-            failed = false;
-        } finally {
-            if (failed) tx.rollback();
+        MDBTx tx = (MDBTx)session.getTransaction();
+        MDBMap<Long, SearchRow> dataMap = tx.openMap(this.mapName, LongDataType.INSTANCE, valueType);
+        if (!super.database.isStarting()) {
+            dataMap.clear();
         }
+        dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
+        Long k = dataMap.lastKey();
+        this.lastKey.set(k == null ? 0 : k);
     }
 
     @Override
@@ -86,25 +71,6 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
     public String getPlanSQL() {
         return this.table.getSQL(new StringBuilder(), TRACE_SQL_FLAGS)
                 .append(".tableScan").toString();
-    }
-
-    public String getMapName() {
-        return this.mapName;
-    }
-
-    @Override
-    public MDBMap<Long, SearchRow> getStoreMap() {
-        return this.dataMap;
-    }
-
-    @Override
-    public void addRowsToBuffer(List<Row> rows, String bufferName) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public void addBufferedRows(List<String> bufferNames) {
-        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -396,7 +362,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
     @Override
     public void remove(SessionLocal session) {
         MDBTx tx = (MDBTx) session.getTransaction();
-        tx.removeMap(this.dataMap);
+        tx.removeMap(this.mapName);
     }
 
     @Override
@@ -413,31 +379,12 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         return false;
     }
 
-    @Override
-    public long getRowCount(SessionLocal session) {
-        return getMap(session).sizeAsLong();
-    }
-
-    @Override
-    public long getRowCountApproximation(SessionLocal session) {
-        return getRowCountMax();
-    }
-
     public void setMainIndexColumn(int mainIndexColumn) {
         this.mainIndexColumn = mainIndexColumn;
     }
 
     public int getMainIndexColumn() {
         return mainIndexColumn;
-    }
-
-    /**
-     * The maximum number of rows, including uncommitted rows of any session.
-     *
-     * @return the maximum number of rows
-     */
-    public long getRowCountMax() {
-        return this.dataMap.sizeAsLongMax();
     }
 
     static class PrimaryIndexCursor<V> implements Cursor, AutoCloseable {

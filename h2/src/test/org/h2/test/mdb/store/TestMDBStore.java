@@ -1317,12 +1317,12 @@ public class TestMDBStore extends TestBase {
             s.commit();
             it = m.keyIterator(null);
             it.next();
-            it.remove();
+            assertThrows(UnsupportedOperationException.class, it).remove();
 
             it = m.keyIterator(null);
-            for (int i = 0; i < size - 1; i++) {
+            for (int i = 0; i < size; i++) {
                 assertTrue(it.hasNext());
-                assertEquals(i + 1, it.next().intValue());
+                assertEquals(i, it.next().intValue());
             }
             assertFalse(it.hasNext());
             assertThrows(NoSuchElementException.class, it).next();
@@ -1352,10 +1352,10 @@ public class TestMDBStore extends TestBase {
             s.commit();
             Iterator<Integer> it = m.keyIteratorReverse(size - 1);
             it.next();
-            it.remove();
+            assertThrows(UnsupportedOperationException.class, it).remove();
 
-            it = m.keyIteratorReverse(size - 2);
-            for (int i = size - 2; i >= 0; i--) {
+            it = m.keyIteratorReverse(size - 1);
+            for (int i = size - 1; i >= 0; i--) {
                 assertTrue(it.hasNext());
                 assertEquals(i, it.next().intValue());
             }

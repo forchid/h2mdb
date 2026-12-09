@@ -424,6 +424,7 @@ public final class Transaction implements Tx {
      * @param name the name of the map
      * @return the transaction map
      */
+    @Override
     public <K, V> TransactionMap<K, V> openMap(String name) {
         return openMap(name, null, null);
     }

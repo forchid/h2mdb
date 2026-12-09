@@ -46,7 +46,7 @@ public class TestMDBIndex extends TestDbBase {
         deleteDb("index");
         testOrderIndex();
         testIndexTypes();
-        testHashIndexOnMemoryTable();/*
+        testHashIndexOnMemoryTable();
         testErrorMessage();
         testDuplicateKeyException();
         int to = config.lockTimeout;
@@ -55,7 +55,7 @@ public class TestMDBIndex extends TestDbBase {
             testConcurrentUpdate();
         } finally {
             config.lockTimeout = to;
-        }
+        }/*
         testNonUniqueHashIndex();
         testRenamePrimaryKey();
         testRandomized();
@@ -152,21 +152,25 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testErrorMessage() throws SQLException {
         reconnect();
-        stat.execute("create table test(id int primary key, name varchar)");
-        testErrorMessage("PRIMARY", "KEY", " ON PUBLIC.TEST(ID)");
-        stat.execute("create table test(id int, name varchar primary key)");
-        testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(NAME)");
-        stat.execute("create table test(id int, name varchar, primary key(id, name))");
-        testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(ID, NAME)");
-        stat.execute("create table test(id int, name varchar, primary key(name, id))");
-        testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(NAME, ID)");
-        stat.execute("create table test(id int, name int primary key)");
-        testErrorMessage("PRIMARY", "KEY", " ON PUBLIC.TEST(NAME)");
-        stat.execute("create table test(id int, name int, unique(name))");
-        testErrorMessage("CONSTRAINT_2 INDEX PUBLIC.CONSTRAINT_INDEX_2 ON PUBLIC.TEST(NAME NULLS FIRST)");
-        stat.execute("create table test(id int, name int, " +
-                "constraint abc unique(name, id))");
-        testErrorMessage("ABC INDEX PUBLIC.ABC_INDEX_2 ON PUBLIC.TEST(NAME NULLS FIRST, ID NULLS FIRST)");
+        try {
+            stat.execute("create table test(id int primary key, name varchar)");
+            testErrorMessage("PRIMARY", "KEY", " ON PUBLIC.TEST(ID)");
+            stat.execute("create table test(id int, name varchar primary key)");
+            testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(NAME)");
+            stat.execute("create table test(id int, name varchar, primary key(id, name))");
+            testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(ID, NAME)");
+            stat.execute("create table test(id int, name varchar, primary key(name, id))");
+            testErrorMessage("PRIMARY_KEY_2 ON PUBLIC.TEST(NAME, ID)");
+            stat.execute("create table test(id int, name int primary key)");
+            testErrorMessage("PRIMARY", "KEY", " ON PUBLIC.TEST(NAME)");
+            stat.execute("create table test(id int, name int, unique(name))");
+            testErrorMessage("CONSTRAINT_2 INDEX PUBLIC.CONSTRAINT_INDEX_2 ON PUBLIC.TEST(NAME NULLS FIRST)");
+            stat.execute("create table test(id int, name int, " +
+                    "constraint abc unique(name, id))");
+            testErrorMessage("ABC INDEX PUBLIC.ABC_INDEX_2 ON PUBLIC.TEST(NAME NULLS FIRST, ID NULLS FIRST)");
+        } finally {
+            this.conn.close();
+        }
     }
 
     private void testErrorMessage(String... expected) throws SQLException {
@@ -187,22 +191,26 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testDuplicateKeyException() throws SQLException {
         reconnect();
-        stat.execute("create table test(id int primary key, name varchar(255))");
-        stat.execute("create unique index idx_test_name on test(name)");
-        stat.execute("insert into TEST values(1, 'Hello')");
         try {
-            stat.execute("insert into TEST values(2, 'Hello')");
-            fail();
-        } catch (SQLException ex) {
-            assertEquals(ErrorCode.DUPLICATE_KEY_1, ex.getErrorCode());
-            String m = ex.getMessage();
-            // The format of the VALUES clause varies a little depending on the
-            // type of the index, so just test that we're getting useful info
-            // back.
-            assertContains(m, "IDX_TEST_NAME ON PUBLIC.TEST(NAME NULLS FIRST)");
-            assertContains(m, "'Hello'");
+            stat.execute("create table test(id int primary key, name varchar(255))");
+            stat.execute("create unique index idx_test_name on test(name)");
+            stat.execute("insert into TEST values(1, 'Hello')");
+            try {
+                stat.execute("insert into TEST values(2, 'Hello')");
+                fail();
+            } catch (SQLException ex) {
+                assertEquals(ErrorCode.DUPLICATE_KEY_1, ex.getErrorCode());
+                String m = ex.getMessage();
+                // The format of the VALUES clause varies a little depending on the
+                // type of the index, so just test that we're getting useful info
+                // back.
+                assertContains(m, "IDX_TEST_NAME ON PUBLIC.TEST(NAME NULLS FIRST)");
+                assertContains(m, "'Hello'");
+            }
+            stat.execute("drop table test");
+        } finally {
+            this.conn.close();
         }
-        stat.execute("drop table test");
     }
 
     private static class ConcurrentUpdateThread extends Thread {
@@ -251,32 +259,36 @@ public class TestMDBIndex extends TestDbBase {
     }
 
     private void testConcurrentUpdate() throws SQLException {
-        Connection c = getConnection("index");
-        Statement stat = c.createStatement();
-        stat.execute("create table test(id int primary key, v int)");
-        stat.execute("create unique index idx_value_name on test(v)");
-        PreparedStatement check = c.prepareStatement("select v from test");
-        ConcurrentUpdateThread[] threads = new ConcurrentUpdateThread[4];
-        AtomicInteger concurrentUpdateId = new AtomicInteger(), concurrentUpdateValue = new AtomicInteger();
+        try (Connection c = getConnection("index")) {
+            Statement stat = c.createStatement();
+            stat.execute("create table test(id int primary key, v int)");
+            stat.execute("create unique index idx_value_name on test(v)");
+            PreparedStatement check = c.prepareStatement("select v from test");
+            ConcurrentUpdateThread[] threads = new ConcurrentUpdateThread[4];
+            AtomicInteger concurrentUpdateId = new AtomicInteger(),
+                            concurrentUpdateValue = new AtomicInteger();
 
-        // The same connection
-        for (int i = 0; i < threads.length; i++) {
-            threads[i] = new ConcurrentUpdateThread(c, concurrentUpdateId, concurrentUpdateValue);
+            // The same connection
+            for (int i = 0; i < threads.length; i++) {
+                threads[i] = new ConcurrentUpdateThread(c, concurrentUpdateId, concurrentUpdateValue);
+            }
+            testConcurrentUpdateRun(threads, check);
+            // Different connections
+            Connection[] connections = new Connection[threads.length];
+            try {
+                for (int i = 0; i < threads.length; i++) {
+                    Connection c2 = getConnection("index");
+                    connections[i] = c2;
+                    threads[i] = new ConcurrentUpdateThread(c2, concurrentUpdateId, concurrentUpdateValue);
+                }
+                testConcurrentUpdateRun(threads, check);
+            } finally {
+                for (Connection c2 : connections) {
+                    if (c2 != null) c2.close();
+                }
+            }
+            stat.execute("drop table test");
         }
-        testConcurrentUpdateRun(threads, check);
-        // Different connections
-        Connection[] connections = new Connection[threads.length];
-        for (int i = 0; i < threads.length; i++) {
-            Connection c2 = getConnection("index");
-            connections[i] = c2;
-            threads[i] = new ConcurrentUpdateThread(c2, concurrentUpdateId, concurrentUpdateValue);
-        }
-        testConcurrentUpdateRun(threads, check);
-        for (Connection c2 : connections) {
-            c2.close();
-        }
-        stat.execute("drop table test");
-        c.close();
     }
 
     private void testConcurrentUpdateRun(ConcurrentUpdateThread[] threads, PreparedStatement check)

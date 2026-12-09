@@ -6,8 +6,10 @@
 package org.h2.mdbstore.tx;
 
 import org.h2.api.ErrorCode;
+import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBSession;
 import org.h2.mdbstore.MDBStore;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
@@ -15,7 +17,6 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
-import org.h2.result.SearchRow;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
 import org.h2.storage.tx.TxEngine;
@@ -24,6 +25,7 @@ import org.lmdbjava.LmdbException;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -39,14 +41,16 @@ public class MDBTxEngine implements TxEngine {
     private static final int CLOSING = 3;
     private static final int CLOSED = 4;
 
-    private static final String TYPE_REGISTRY_NAME = "_";
+    static final String TYPE_REGISTRY_NAME = "_";
 
     private final AtomicInteger state = new AtomicInteger(OPEN);
 
+    protected final Database db;
     /**
      * The store.
      */
     final MDBStore store;
+    final MetaType<?> metaDataType;
 
     private final DataType<?> dataType;
 
@@ -54,8 +58,6 @@ public class MDBTxEngine implements TxEngine {
      * Default blocked transaction timeout
      */
     final int timeoutMillis;
-
-    private final MDBMap<String, DataType<?>> typeRegistry;
 
     /**
      * Soft limit on the number of concurrently opened transactions.
@@ -88,35 +90,41 @@ public class MDBTxEngine implements TxEngine {
     /**
      * Create a new transaction engine.
      *
+     * @param db the database
      * @param store the store
      */
-    public MDBTxEngine(MDBStore store) {
-        this(store, new ObjectDataType());
+    public MDBTxEngine(Database db, MDBStore store) {
+        this(db, store, new ObjectDataType());
     }
 
-    public MDBTxEngine(MDBStore store, DataType<?> dataType) {
-        this(store, new MetaType<>(null, null), dataType, 0);
+    public MDBTxEngine(Database db, MDBStore store, DataType<?> dataType) {
+        this(db, store, new MetaType<>(null, null), dataType, 0);
     }
 
     /**
      * Create a new transaction engine.
+     * @param db the database
      * @param store the store
      * @param metaDataType the data type for type registry map values
      * @param dataType default data type for map keys and values
      * @param timeoutMillis lock acquisition timeout in milliseconds, 0 means no wait
      */
-    public MDBTxEngine(MDBStore store, MetaType<?> metaDataType, DataType<?> dataType, int timeoutMillis) {
+    public MDBTxEngine(Database db, MDBStore store, MetaType<?> metaDataType, DataType<?> dataType,
+                       int timeoutMillis) {
+        this.db = db;
         this.store = store;
+        this.metaDataType = metaDataType;
         this.dataType = dataType;
         this.timeoutMillis = timeoutMillis;
-        this.typeRegistry = openTypeRegistry(store, metaDataType);
     }
 
-    private static MDBMap<String, DataType<?>> openTypeRegistry(MDBStore store, MetaType<?> metaDataType) {
+    MDBMap<String, DataType<?>> openTypeRegistry(MDBSession session) {
         MDBMap.Builder<String, DataType<?>> builder = new MDBMap.Builder<String, DataType<?>>()
-                                                .keyType(StringDataType.INSTANCE)
-                                                .valueType(metaDataType);
-        return store.openMap(TYPE_REGISTRY_NAME, builder);
+                .keyType(StringDataType.INSTANCE)
+                .valueType(this.metaDataType);
+        return session == null?
+                this.store.openMap(TYPE_REGISTRY_NAME, builder):
+                session.openMap(TYPE_REGISTRY_NAME, builder);
     }
 
     @Override
@@ -131,8 +139,19 @@ public class MDBTxEngine implements TxEngine {
 
     @Override
     public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
-        return this.store.openMap(name, new TxMapBuilder<K, V>(this.typeRegistry, this.dataType)
-                .keyType(keyType).valueType(valueType));
+        MDBMap<String, DataType<?>>  typeRegistry = openTypeRegistry(null);
+        return this.store.openMap(name, createTxMapBuilder(typeRegistry, keyType, valueType));
+    }
+
+    public <M extends MDBMap<K, V>, K, V> M openMap(String name, MDBMap.MapBuilder<M, K, V> builder) {
+        return this.store.openMap(name, builder);
+    }
+
+    <K, V> TxMapBuilder<K, V> createTxMapBuilder(MDBMap<String, DataType<?>> typeRegistry,
+                                                 DataType<K> keyType, DataType<V> valueType) {
+        return new TxMapBuilder<K, V>(typeRegistry, this.dataType)
+                .keyType(keyType)
+                .valueType(valueType);
     }
 
     @Override
@@ -163,38 +182,39 @@ public class MDBTxEngine implements TxEngine {
      @Override
      public MDBTx begin(RollbackListener listener, int timeoutMillis, int ownerId,
                         IsolationLevel isolationLevel) {
-        int transactionId;
-        long sequenceNo;
-        boolean success;
-        do {
-            VersionedBitSet original = this.openTransactions.get();
-            transactionId = original.nextClearBit(1);
-            assert !original.get(transactionId);
-            if (transactionId > this.maxTransactionId) {
-                String m = "There are "+ (transactionId - 1) + " open transactions";
-                throw new LmdbException(m);
-            }
-            assert !original.get(transactionId);
-            VersionedBitSet clone = new VersionedBitSet(original, transactionId);
-            sequenceNo = clone.getVersion();
-            success = this.openTransactions.compareAndSet(original, clone);
-        } while(!success);
+         int transactionId;
+         long sequenceNo;
+         boolean success;
+         do {
+             VersionedBitSet original = this.openTransactions.get();
+             transactionId = original.nextClearBit(1);
+             assert !original.get(transactionId);
+             if (transactionId > this.maxTransactionId) {
+                 String m = "There are "+ (transactionId - 1) + " open transactions";
+                 throw new LmdbException(m);
+             }
+             assert !original.get(transactionId);
+             VersionedBitSet clone = new VersionedBitSet(original, transactionId);
+             sequenceNo = clone.getVersion();
+             success = this.openTransactions.compareAndSet(original, clone);
+         } while(!success);
 
-        boolean failed = true;
-        try {
-            assert !this.committingTransactions.get().get(transactionId);
-            MDBTx tx = new MDBTx(this, transactionId, sequenceNo,
-                    Tx.STATUS_OPEN, timeoutMillis, ownerId, isolationLevel, listener);
+         boolean failed = true;
+         try {
+             assert !this.committingTransactions.get().get(transactionId);
+             MDBTx tx = new MDBTx(this, transactionId, sequenceNo,
+                     Tx.STATUS_OPEN, timeoutMillis, ownerId, isolationLevel, listener);
 
-            assert this.transactions.get(transactionId) == null;
-            this.transactions.set(transactionId, tx);
-            this.store.begin(tx.isReadOnly());
-            failed = false;
+             assert this.transactions.get(transactionId) == null;
+             this.transactions.set(transactionId, tx);
+             if (this.db.isRemote()) this.store.begin(tx.isReadOnly());
+             else tx.mdbSession = this.store.openSession(tx.isReadOnly(), timeoutMillis);
+             failed = false;
 
-            return tx;
-        } finally {
-            if (failed) releaseTransactionSlot(transactionId);
-        }
+             return tx;
+         } finally {
+             if (failed) releaseTransactionSlot(transactionId);
+         }
     }
 
     /**
@@ -235,7 +255,8 @@ public class MDBTxEngine implements TxEngine {
             return;
         }
 
-        this.store.commit();
+        if (t.mdbSession == null) this.store.commit();
+        else t.mdbSession.commit();
         t.notifyAllWaitingTransactions();
     }
 
@@ -244,7 +265,8 @@ public class MDBTxEngine implements TxEngine {
      * @param t transaction to rollback
      */
     void rollback(MDBTx t) {
-        this.store.rollback();
+        if (t.mdbSession == null) this.store.rollback();
+        else t.mdbSession.rollback();
         t.notifyAllWaitingTransactions();
     }
 
@@ -292,9 +314,17 @@ public class MDBTxEngine implements TxEngine {
         this.store.removeMap(map);
     }
 
+    void removeMap(String name) {
+        this.store.removeMap(name);
+    }
+
+    public Set<String> getMapNames() {
+        return this.store.getMapNames();
+    }
+
     static final class TxMapBuilder<K,V> extends MDBMap.Builder<K,V> {
 
-        private final MDBMap<String, DataType<?>> typeRegistry;
+        final MDBMap<String, DataType<?>> typeRegistry;
         @SuppressWarnings("rawtypes")
         private final DataType defaultDataType;
 
@@ -303,9 +333,21 @@ public class MDBTxEngine implements TxEngine {
             this.defaultDataType = defaultDataType;
         }
 
+        @Override
+        public TxMapBuilder<K,V> keyType(DataType<? super K> dataType) {
+            super.keyType(dataType);
+            return this;
+        }
+
+        @Override
+        public TxMapBuilder<K, V> valueType(DataType<? super V> dataType) {
+            super.valueType(dataType);
+            return this;
+        }
+
         private void registerDataType(DataType<?> dataType) {
             String key = getDataTypeRegistrationKey(dataType);
-            typeRegistry.putIfAbsent(key, dataType);
+            this.typeRegistry.putIfAbsent(key, dataType);
         }
 
         static String getDataTypeRegistrationKey(DataType<?> dataType) {

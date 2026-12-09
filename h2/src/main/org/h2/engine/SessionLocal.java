@@ -563,7 +563,17 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     public CommandInterface prepareCommand(String sql) {
         lock();
         try {
-            return prepareLocal(sql);
+            CommandInterface c = prepareLocal(sql);
+            if (this.autoCommit) {
+                // Preparing maybe hold a write tx lock in MDBStore, for example
+                // opening a map need to be committed into the shared maps.
+                // So here need to commit the tx to release lock if it is existing.
+                Tx tx = this.transaction;
+                if (tx != null && !tx.hasChanges()) {
+                    c.stop(true);
+                }
+            }
+            return c;
         } finally {
             unlock();
         }

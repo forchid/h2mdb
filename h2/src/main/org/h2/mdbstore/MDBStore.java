@@ -7,6 +7,7 @@
 package org.h2.mdbstore;
 
 import org.h2.engine.Constants;
+import org.h2.mvstore.WriteBuffer;
 import org.h2.mvstore.type.*;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
@@ -28,8 +29,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
-
-import static java.lang.ThreadLocal.withInitial;
 
 /**
  * The MDB store that holds a LMDB env, supports Dbi(map) ops and txn management.
@@ -55,13 +54,6 @@ public class MDBStore implements AutoCloseable {
 
     private static final String MAP_STATE_NAME = "*";
 
-    // Txn states.
-    private final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
-    // Local maps includes txn dirty maps such as modified, volatile, deleting and
-    // opening map, handled and cleared in commit() or rollback().
-    private final ThreadLocal<Map<String, MDBMap<?, ?>>> localMaps = withInitial(HashMap::new);
-    private final ThreadLocal<Semaphore> localOpenSem = new ThreadLocal<>();
-
     private volatile int state = STATE_OPEN;
     private volatile boolean closingPanic;
     private final AtomicReference<Thread> closingThread = new AtomicReference<>();
@@ -72,14 +64,21 @@ public class MDBStore implements AutoCloseable {
     private FileLock fileLock;
     private final Env<?> env;
     private final Class<?> bufferClass;
+    private final MDBMap<String, Integer> mapStates;
+
+    // Txn states.
+    final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
     private final AtomicLong nextSavepoint = new AtomicLong();
     private final AtomicLong txnCounter = new AtomicLong(0);
-    private final Semaphore writeSem = new Semaphore(1);
     private final Semaphore openMapSem = new Semaphore(1);
     private final long lockTimeout;
     private final ConcurrentMap<String, MDBMap<?, ?>> sharedMaps = new ConcurrentHashMap<>();
 
-    private final MDBMap<String, Integer> mapStates;
+    // The read or write executor for MDBSession.
+    private final Executor readExecutor;
+    private final ExecutorService writeExecutor;
+    final Semaphore writeSem = new Semaphore(1);
+    final ThreadLocal<MDBSession> writeSession = new ThreadLocal<>();
 
     MDBStore(Builder builder) {
         this.fileName = builder.fileName;
@@ -120,13 +119,25 @@ public class MDBStore implements AutoCloseable {
                 String m = "Failed to acquired filelock that held by another thread";
                 throw new FileLockedException(m, e);
             } finally {
-                if (failed) closeFileLock();
+                if (failed) cleanup();
             }
         }
 
-        this.lockTimeout = builder.lockTimeout;
         boolean failed = true;
         try {
+            this.readExecutor = Runnable::run;
+            File f = this.fileName == null? this.memFile: new File(this.fileName);
+            int coreSize = 1;
+            this.writeExecutor = new ThreadPoolExecutor(coreSize, coreSize, Long.MAX_VALUE, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(8), new MDBThreadFactory(f.getName() + "-writer-"));
+            failed = false;
+        } finally {
+            if (failed) cleanup();
+        }
+
+        this.lockTimeout = builder.lockTimeout;
+        try {
+            failed = true;
             this.bufferClass = getBufferClass(builder.bufferProxy);
             Env.Builder<?> eb = Env.create(builder.bufferProxy)
                     .setMapSize(builder.mapSize)
@@ -136,6 +147,7 @@ public class MDBStore implements AutoCloseable {
                     this.memFile : new File(this.fileName);
             List<EnvFlags> envFlags = new ArrayList<>(4);
             envFlags.add(EnvFlags.MDB_NOSUBDIR);
+            envFlags.add(EnvFlags.MDB_NOTLS);
             if (builder.readOnly) {
                 envFlags.add(EnvFlags.MDB_RDONLY_ENV);
             }
@@ -145,7 +157,7 @@ public class MDBStore implements AutoCloseable {
             this.env = eb.open(path, envFlags.toArray(new EnvFlags[0]));
             failed = false;
         } finally {
-            if (failed) closeFileLock();
+            if (failed) cleanup();
         }
 
         try {
@@ -163,21 +175,33 @@ public class MDBStore implements AutoCloseable {
                 try {
                     rollback();
                 } finally {
-                    this.env.close();
-                    closeFileLock();
+                    cleanup();
                 }
             }
         }
     }
 
-    private void closeFileLock() {
+    private void cleanup() {
+        if (this.env != null) {
+            this.env.close();
+        }
+
         try {
-            FileLock lock = this.fileLock;
-            if (lock != null) {
-                try {
-                    lock.release();
-                    this.fileLock = null;
-                } catch (IOException ignore) {}
+            try {
+                if (this.readExecutor instanceof ExecutorService) {
+                    ((ExecutorService)this.readExecutor).shutdown();
+                }
+                if (this.writeExecutor != null) {
+                    this.writeExecutor.shutdown();
+                }
+            } finally {
+                FileLock lock = this.fileLock;
+                if (lock != null) {
+                    try {
+                        lock.release();
+                        this.fileLock = null;
+                    } catch (IOException ignore) {}
+                }
             }
         } finally {
             IOUtils.closeSilently(this.lockChan);
@@ -254,9 +278,20 @@ public class MDBStore implements AutoCloseable {
      * otherwise a new txn.
      */
     Txn<?> currentTxn() {
-        LocalTxn tx = this.localTxn.get();
-        if (tx == null) begin();
-        return this.localTxn.get().curr.txn;
+        return localTxn().curr.txn;
+    }
+
+    WriteBuffer localBuffer() {
+        return localTxn().buffer();
+    }
+
+    LocalTxn localTxn() {
+        LocalTxn local = this.localTxn.get();
+        if (local == null) {
+            begin();
+            local = this.localTxn.get();
+        }
+        return local;
     }
 
     /**
@@ -375,18 +410,21 @@ public class MDBStore implements AutoCloseable {
         // Support single writer and waiting timeout
         if (!readOnly) {
             checkOpen();
-            try {
-                Semaphore sem = this.writeSem;
-                long timeout = this.lockTimeout;
-                if (timeout <= 0) {
-                    sem.acquire();
-                } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
-                    throw new LockTimeoutException("Opening write txn timeout");
+            MDBSession writeSession = this.writeSession.get();
+            Semaphore sem = this.writeSem;
+            if (writeSession == null || writeSession.writeSem != sem) {
+                try {
+                    long timeout = this.lockTimeout;
+                    if (timeout <= 0) {
+                        sem.acquire();
+                    } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
+                        throw new LockTimeoutException("Opening write txn timeout");
+                    }
+                    // ok.
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new StoreInterruptedException("Opening write txn interrupted", e);
                 }
-                // ok.
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new StoreInterruptedException("Opening write txn interrupted", e);
             }
         }
 
@@ -483,12 +521,11 @@ public class MDBStore implements AutoCloseable {
             return;
         }
 
-        Map<String, MDBMap<?, ?>> localMaps = this.localMaps.get();
         Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator = null;
-        if (!localMaps.isEmpty()) {
+        if (!local.maps.isEmpty()) {
             // Note that here can't clear the volatile map for its
             // content cross txn.
-            mapIterator = localMaps.entrySet().iterator();
+            mapIterator = local.maps.entrySet().iterator();
         }
         Txn<?> tx = local.root;
         tx.commit();
@@ -532,10 +569,9 @@ public class MDBStore implements AutoCloseable {
             try {
                 tx.close();
             } finally {
-                Map<String, MDBMap<?, ?>> localMaps = this.localMaps.get();
-                if (!localMaps.isEmpty()) {
+                if (!local.maps.isEmpty()) {
                     Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator;
-                    mapIterator = localMaps.entrySet().iterator();
+                    mapIterator = local.maps.entrySet().iterator();
                     while (mapIterator.hasNext()) {
                         Map.Entry<String, MDBMap<?, ?>> item = mapIterator.next();
                         MDBMap<?, ?> map = item.getValue();
@@ -550,15 +586,18 @@ public class MDBStore implements AutoCloseable {
     }
 
     private void finishTx(boolean readOnly) {
-        Semaphore openSem = localOpenSem.get();
-        if (openSem != null) {
-            openSem.release();
-            localOpenSem.remove();
+        LocalTxn local = this.localTxn.get();
+        if (local != null) {
+            if (local.openSem != null) {
+                local.openSem.release();
+            }
+            this.localTxn.remove();
         }
-        this.localTxn.remove();
         long n = this.txnCounter.decrementAndGet();
         try {
-            if (!readOnly) this.writeSem.release();
+            if (!readOnly && this.writeSession.get() == null) {
+                this.writeSem.release();
+            }
         } finally {
             Thread closer = this.closingThread.get();
             if (closer != null && n == 0) {
@@ -586,11 +625,11 @@ public class MDBStore implements AutoCloseable {
     @SuppressWarnings("unchecked")
     public <K, V> MDBMap<K,V> getMap(String name) {
         checkNotClosed();
-        MDBMap<K, V> map = (MDBMap<K, V>) localMaps.get().get(name);
+        MDBMap<K, V> map = (MDBMap<K, V>)getLocalMap(name);
         if (map != null) {
             return map.isDeleting()? null: map /* a new */;
         } else {
-            return (MDBMap<K, V>) sharedMaps.get(name);
+            return (MDBMap<K, V>) this.sharedMaps.get(name);
         }
     }
 
@@ -610,7 +649,7 @@ public class MDBStore implements AutoCloseable {
 
     public boolean hasMap(String name) {
         checkNotClosed();
-        MDBMap<?, ?> map = localMaps.get().get(name);
+        MDBMap<?, ?> map = getLocalMap(name);
         if (map != null && !map.isDeleting()) {
             return true;
         }
@@ -621,6 +660,12 @@ public class MDBStore implements AutoCloseable {
         }
 
         return this.mapStates.containsKey(name);
+    }
+
+    private MDBMap<?, ?> getLocalMap(String name) {
+        LocalTxn local = this.localTxn.get();
+        if (local == null) return null;
+        else return local.maps.get(name);
     }
 
     /**
@@ -678,9 +723,10 @@ public class MDBStore implements AutoCloseable {
         @SuppressWarnings("unchecked")
         M map = (M)getMap(name); // Check again: a thread might open one.
         if (map == null) {
+            LocalTxn local = localTxn.get();
             Semaphore sem = null;
             try {
-                if (localOpenSem.get() == null) {
+                if (local.openSem == null) {
                     sem = this.openMapSem;
                     long timeout = this.lockTimeout;
                     if (timeout <= 0) {
@@ -709,7 +755,7 @@ public class MDBStore implements AutoCloseable {
                     keyTypeWrapper.dataType = map.getKeyType();
                     // Now caching the map in local, and put it into shared after tx commited,
                     // remove it from local if the tx rollback, also remove it if it's dummy.
-                    localMaps.get().put(name, map);
+                    if (!internal) local.maps.put(name, map);
                     isShared = false;
                 } else {
                     map = m;
@@ -725,7 +771,7 @@ public class MDBStore implements AutoCloseable {
             }
 
             if (sem != null) {
-                localOpenSem.set(sem);
+                local.openSem = sem;
             }
             if (!isShared && !internal) {
                 Integer state = this.mapStates.get(name);
@@ -747,13 +793,49 @@ public class MDBStore implements AutoCloseable {
         return map;
     }
 
+    /**
+     * Open a session to this MDBStore for supporting multi-thread, cross-thread or virtual thread.
+     * @param readOnly the read-only flag
+     * @param lockTimeout the lock timeout(ms). if it's 0, then using the {@link MDBStore}'s timeout.
+     *                    It is only applied to a write transaction.
+     * @return a new session
+     */
+    public MDBSession openSession(boolean readOnly, long lockTimeout) {
+        checkOpen();
+        if (lockTimeout == 0) {
+            lockTimeout = this.lockTimeout;
+        }
+        MDBSession session;
+        if (readOnly) {
+            session = new MDBSession(this, true, lockTimeout, this.readExecutor);
+        } else {
+            session = new MDBSession(this, false, lockTimeout, this.writeExecutor);
+        }
+        return session;
+    }
+
+    public MDBSession openSession(boolean readOnly) {
+        return openSession(readOnly, 0);
+    }
+
+    /**
+     * Open a session to this MDBStore for supporting multi-thread, cross-thread or virtual thread.
+     * The read or write ability of the session is decided by this instance of {@link MDBStore}.
+     *
+     * @return a new session
+     */
+    public MDBSession openSession() {
+        return openSession(isReadOnly(), 0);
+    }
+
     <K, V> void saveState(MDBMap<K,V> map, int newState) {
         this.mapStates.put(map.getName(), newState);
     }
 
     <K, V> void markDirty(MDBMap<K,V> map, boolean cacheMap) {
-        if (cacheMap) localMaps.get().put(map.getName(), map);
-        this.localTxn.get().curr.markDirty();
+        LocalTxn local = this.localTxn.get();
+        if (cacheMap) local.maps.put(map.getName(), map);
+        local.curr.markDirty();
     }
 
     /**
@@ -983,7 +1065,7 @@ public class MDBStore implements AutoCloseable {
                 // noop
             } finally {
                 this.state = STATE_CLOSED;
-                closeFileLock();
+                cleanup();
             }
         }
     }
@@ -1036,21 +1118,54 @@ public class MDBStore implements AutoCloseable {
         }
     }
 
-    private static class LocalTxn {
+    static class MDBThreadFactory implements ThreadFactory {
 
-        final Txn<?> root;
-        Savepoint curr;
+        private final AtomicLong id = new AtomicLong();
+        private final String prefix;
 
-        LocalTxn(long id, Txn<?> root) {
+        MDBThreadFactory(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public Thread newThread(Runnable r) {
+            String s = this.prefix + this.id.getAndIncrement();
+            Thread t = new Thread(r, s);
+            t.setDaemon(true);
+            return t;
+        }
+
+    }
+
+    static class LocalTxn {
+
+        private final Txn<?> root;
+        // Local maps includes txn dirty maps such as modified, volatile, deleting and
+        // opening map, handled and cleared in commit() or rollback().
+        private final Map<String, MDBMap<?, ?>> maps = new HashMap<>();
+        private Semaphore openSem;
+        // The reusable write buffer
+        private WriteBuffer buffer;
+
+        private Savepoint curr;
+
+        private LocalTxn(long id, Txn<?> root) {
             this.root = root;
             this.curr = new Savepoint(id, root);
         }
 
-        public void setSavepoint(Savepoint sp) {
+        private void setSavepoint(Savepoint sp) {
             sp.parent = this.curr;
             this.curr = sp;
         }
 
+        WriteBuffer buffer() {
+            if (this.buffer == null) {
+                return this.buffer = new WriteBuffer(1024);
+            } else {
+                return this.buffer.clear();
+            }
+        }
     }
 
     /**
@@ -1072,7 +1187,7 @@ public class MDBStore implements AutoCloseable {
         boolean readOnly;
         long mapSize = 64L << 30;
         int maxDbs = 1 << 16;
-        int maxReaders = 1 << 10;
+        int maxReaders = 1000;
         boolean noSync;
 
         int lockTimeout;
@@ -1157,7 +1272,7 @@ public class MDBStore implements AutoCloseable {
         }
 
         /**
-         * Set the store max reader count(default 1024).
+         * Set the store max reader count(default 1000).
          *
          * @param maxReaders the store max reader count
          * @return this

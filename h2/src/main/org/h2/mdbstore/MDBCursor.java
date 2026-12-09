@@ -8,8 +8,7 @@ package org.h2.mdbstore;
 import org.lmdbjava.CursorIterable;
 
 import java.nio.ByteBuffer;
-import java.util.Iterator;
-import java.util.NoSuchElementException;
+import java.util.*;
 
 /**
  * A cursor to iterate over elements in ascending or descending order.
@@ -22,7 +21,7 @@ public class MDBCursor<K, V> implements MDBKeyCursor<K> {
     private final MDBMap<K, V> map;
     private final CursorIterable<?> cursor;
     private final Iterator<?> iterator;
-    private final boolean onlyKey;
+    protected final boolean onlyKey;
 
     private K lastKey;
     private V lastValue;
@@ -38,8 +37,28 @@ public class MDBCursor<K, V> implements MDBKeyCursor<K> {
     MDBCursor(MDBMap<K, V> map, CursorIterable<?> cursor, boolean onlyKey) {
         this.map = map;
         this.cursor = cursor;
-        this.iterator = cursor.iterator();
+        this.iterator = cursor == null? null: cursor.iterator();
         this.onlyKey = onlyKey;
+    }
+
+    /**
+     * Fetching a batch items.
+     * @return the batch
+     */
+    List<Map.Entry<K, V>> fetch() {
+        if (hasNext()) {
+            List<Map.Entry<K, V>> entries = new ArrayList<>(50);
+            int i = 0;
+            do {
+                K k = next();
+                V v = null;
+                if (!onlyKey) v = getValue();
+                entries.add(new AbstractMap.SimpleImmutableEntry<>(k, v));
+            } while (++i < 50 && hasNext());
+            return entries;
+        } else {
+            return new ArrayList<>(0);
+        }
     }
 
     @Override
@@ -76,22 +95,6 @@ public class MDBCursor<K, V> implements MDBKeyCursor<K> {
             }
             failed = false;
             return this.lastKey;
-        } finally {
-            if (failed) close();
-        }
-    }
-
-    @Override
-    public void remove() {
-        if (this.map == null) {
-            throw new UnsupportedOperationException("remove");
-        }
-
-        boolean failed = true;
-        try {
-            this.iterator.remove();
-            this.map.markDirty();
-            failed = false;
         } finally {
             if (failed) close();
         }

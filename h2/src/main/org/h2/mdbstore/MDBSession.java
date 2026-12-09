@@ -1,0 +1,775 @@
+/*
+ * Copyright 2004-2026 H2 Group. Multiple-Licensed under the MPL 2.0,
+ * and the EPL 1.0 (https://h2database.com/html/license.html).
+ * Initial Developer: H2 Group
+ */
+package org.h2.mdbstore;
+
+import org.lmdbjava.Dbi;
+import org.lmdbjava.LmdbException;
+
+import java.util.*;
+import java.util.concurrent.*;
+
+import static java.util.concurrent.CompletableFuture.*;
+
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+
+/**
+ * The access to MDBStore for multi-thread, cross-thread or virtual thread.
+ * The session instance is threadsafe.
+ */
+public class MDBSession implements AutoCloseable {
+
+    private static final AtomicLong ID = new AtomicLong();
+
+    final long id = ID.getAndIncrement();
+
+    private final Lock lock;
+    Semaphore writeSem;
+    private long lockTimeout;
+    private volatile boolean closed;
+
+    final MDBStore store;
+    final boolean readOnly;
+    final Executor executor;
+
+    private Thread writer;
+    private MDBStore.LocalTxn txnState;
+
+    MDBSession(MDBStore store, boolean readOnly, long lockTimeout, Executor executor) {
+        this.store = store;
+        this.readOnly = readOnly;
+        this.lock = new ReentrantLock();
+        this.lockTimeout = lockTimeout;
+        this.executor = executor;
+    }
+
+    public boolean isReadOnly() {
+        return this.readOnly;
+    }
+
+    public void setLockTimeout(long lockTimeout) {
+        this.lockTimeout = lockTimeout;
+    }
+
+    /**
+     * The write thread name(only for test).
+     *
+     * @return the write thread name, or null if no.
+     */
+    public String getWriter() {
+        Thread t = this.writer;
+        return t == null? null: t.getName();
+    }
+
+    public boolean hasChanges() {
+        return execute(this.store::isDirty);
+    }
+
+    /**
+     * Get the set of all map names.
+     *
+     * @return the set of names
+     */
+    public Set<String> getMapNames() {
+        return execute(this.store::getMapNames);
+    }
+
+    public boolean hasMap(String name) {
+        return execute(()-> this.store.hasMap(name));
+    }
+
+    /**
+     * Get map by its name.
+     *
+     * @param <K> the key type
+     * @param <V> the value type
+     * @param name map name
+     * @return Map
+     */
+    public <K, V> SessionMap<K,V> getMap(String name) {
+        MDBMap<K, V> map = this.execute(() -> this.store.getMap(name));
+        return new SessionMap<>(this, map);
+    }
+
+    /**
+     * Open a map with the default settings. The map is automatically create if
+     * it does not yet exist. If a map with this name is already open, this map
+     * is returned.
+     *
+     * @param <K> the key type
+     * @param <V> the value type
+     * @param name the name of the map
+     * @return the map
+     */
+    public <K, V> SessionMap<K, V> openMap(String name) {
+        return openMap(name, new MDBMap.Builder<>());
+    }
+
+    /**
+     * Open a map with the given builder. The map is automatically create if it
+     * does not yet exist in a read-write txn. If a map with this name is already
+     * open, this map is returned.
+     *
+     * @param <K> the key type
+     * @param <V> the value type
+     * @param name the name of the map
+     * @param builder the map builder
+     * @return the map
+     * @throws org.lmdbjava.Dbi.KeyNotFoundException if the named map not found in a readonly txn.
+     */
+    public <M extends MDBMap<K, V>, K, V> SessionMap<K, V> openMap(String name, MDBMap.MapBuilder<M, K, V> builder) {
+        return new SessionMap<>(this, execute(() -> this.store.openMap(name, builder)));
+    }
+
+    /**
+     * Prepare map removal from the store. It's still held in maps, so actual removal is delayed
+     * until all of its usages (iterators etc.) are completed.
+     *
+     * @param map the map to remove
+     */
+    public void removeMap(MDBMap<?, ?> map) {
+        if (map instanceof SessionMap) {
+            SessionMap<?, ?> sessMap = (SessionMap<?, ?>) map;
+            execute(() -> this.store.removeMap(sessMap.map));
+        } else {
+            execute(() -> this.store.removeMap(map));
+        }
+    }
+
+    /**
+     * Remove map by name.
+     *
+     * @param name the map name
+     */
+    public void removeMap(String name) {
+        execute(() -> this.store.removeMap(name));
+    }
+
+    /**
+     * Commit the session transaction, ignore if no active one.
+     */
+    public void commit() {
+        execute(this.store::commit, true);
+    }
+
+    /**
+     * Rollback the session transaction, ignore if no active one.
+     */
+    public void rollback() {
+        execute(this.store::rollback, true);
+    }
+
+    /**
+     * Set a new session savepoint. The ability of read or write decided by its parent's.
+     *
+     * @return the savepoint id
+     */
+    public long setSavepoint() {
+        return execute(this.store::setSavepoint);
+    }
+
+    /**
+     * Rollback to the specified savepoint.
+     *
+     * @param savepointId the savepoint id to rollback
+     * @throws org.h2.mdbstore.MDBStore.SavepointInvalidException
+     *  if the savepointId not found.
+     */
+    public void rollbackToSavepoint(long savepointId) {
+        execute(() -> this.store.rollbackToSavepoint(savepointId));
+    }
+
+    /**
+     * Force all stored changes to be written to the storage.
+     * It usually doesn't need. Only need to do this when enabling
+     * {@link MDBStore.Builder#noSync()}.
+     *
+     */
+    public void sync() {
+        execute(this.store::sync);
+    }
+
+    private boolean hasActiveTx() {
+        return (this.txnState != null || this.writeSem != null);
+    }
+
+    @Override
+    public void close() {
+        if (this.closed) {
+            return;
+        }
+
+        if (this.lock.tryLock()) {
+            try {
+                rollback();
+                this.closed = true;
+            } finally {
+                this.lock.unlock();
+            }
+        } else {
+            this.closed = true;
+        }
+    }
+
+    <R> R execute(Supplier<R> supplier) {
+        if (isWriterSelf()) {
+            return supplier.get();
+        }
+
+        ExecuteResult<R> res = new ExecuteResult<>();
+        this.lock.lock();
+        try {
+            checkNotClosed();
+            boolean failed = true;
+            boolean isNew = tryAcquireResources();
+            try {
+                CompletableFuture<Void> f = runAsync(
+                        () -> {
+                            try {
+                                prepare();
+                                res.result = supplier.get();
+                            } catch (OutOfMemoryError oom) {
+                                handleOom(oom);
+                            } finally {
+                                res.shouldRel = cleanup();
+                            }
+                        },
+                        this.executor);
+                failed = false;
+                f.join();
+                if (res.shouldRel) {
+                    tryReleaseResources();
+                }
+                return res.result;
+            } catch (CompletionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof RuntimeException) {
+                    throw (RuntimeException) cause;
+                } else {
+                    String m = e.getMessage();
+                    throw new LmdbException(m, cause);
+                }
+            } finally {
+                if (isNew && failed) {
+                    tryReleaseResources();
+                }
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    void execute(Runnable r) {
+        execute(r, false);
+    }
+
+    private void execute(Runnable r, boolean isTxOp) {
+        if (isWriterSelf()) {
+            r.run();
+            return;
+        }
+
+        this.lock.lock();
+        try {
+            if (isTxOp && !hasActiveTx()) {
+                return;
+            }
+
+            checkNotClosed();
+            boolean failed = true;
+            boolean isNew = tryAcquireResources();
+            try {
+                CompletableFuture<Boolean> f = supplyAsync(
+                        () -> {
+                            boolean shouldRel;
+                            try {
+                                prepare();
+                                r.run();
+                            } catch (OutOfMemoryError oom) {
+                                handleOom(oom);
+                            } finally {
+                                shouldRel = cleanup();
+                            }
+                            return shouldRel;
+                        },
+                        this.executor);
+                failed = false;
+                boolean shouldRel = f.join();
+                if (shouldRel) {
+                    tryReleaseResources();
+                }
+            } catch (CompletionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof RuntimeException) {
+                    throw (RuntimeException)cause;
+                } else {
+                    String m = e.getMessage();
+                    throw new LmdbException(m, cause);
+                }
+            } finally {
+                if (isNew && failed) {
+                    tryReleaseResources();
+                }
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    private boolean isWriterSelf() {
+        return this.writer == Thread.currentThread();
+    }
+
+    private boolean tryAcquireResources() {
+        boolean isNew = false;
+        if (!this.readOnly && this.writeSem == null) {
+            Semaphore sem = this.store.writeSem;
+            try {
+                long timeout = this.lockTimeout;
+                if (timeout <= 0) {
+                    sem.acquire();
+                } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
+                    String m = "Opening write txn timeout("+ timeout +"ms)";
+                    throw new MDBStore.LockTimeoutException(m);
+                }
+                this.writeSem = sem;
+                isNew = true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new MDBStore.StoreInterruptedException("Opening write txn interrupted", e);
+            }
+        }
+        return isNew;
+    }
+
+    private void tryReleaseResources() {
+        if (!this.readOnly && this.writeSem != null) {
+            this.writeSem.release();
+            this.writeSem = null;
+        }
+    }
+
+    private void prepare() {
+        if (this.readOnly) {
+            MDBStore.LocalTxn localTxn = this.txnState;
+            if (localTxn == null) this.store.begin(true);
+            else this.store.localTxn.set(localTxn);
+        } else {
+            // Note that the writer txn must be bound to a thread, so here
+            // is different with the reader txn.
+            MDBStore.LocalTxn localTxn = this.store.localTxn.get();
+            if (localTxn == null) {
+                this.store.writeSession.set(this);
+                this.store.begin(false);
+                this.writer = Thread.currentThread();
+            }
+        }
+    }
+
+    private void handleOom(OutOfMemoryError oom) {
+        if (!this.readOnly) this.store.rollback();
+        throw oom;
+    }
+
+    private boolean cleanup() {
+        MDBStore.LocalTxn txnState = this.store.localTxn.get();
+        if (this.readOnly) {
+            if (txnState != null) {
+                this.store.localTxn.remove();
+            }
+            this.txnState = txnState;
+        } else {
+            if (txnState == null) {
+                this.store.writeSession.remove();
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void checkNotClosed() {
+        if (this.closed) {
+            throw new MDBSessionClosedException();
+        }
+    }
+
+    public static class MDBSessionClosedException extends LmdbException {
+
+        MDBSessionClosedException() {
+            super("MDBSession closed");
+        }
+
+        MDBSessionClosedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+
+    }
+
+    private static class ExecuteResult<R> {
+        R result;
+        boolean shouldRel;
+    }
+
+    public static class SessionCursor<K, V> extends MDBCursor<K, V> implements Iterator<K> {
+
+        final MDBSession session;
+        final MDBCursor<K, V> base;
+
+        private List<Map.Entry<K, V>> batch;
+        private int ptr;
+        private Map.Entry<K, V> curr;
+
+        SessionCursor(MDBSession session, MDBCursor<K, V> base) {
+            super(base.onlyKey);
+            this.session = session;
+            this.base = base;
+        }
+
+        @Override
+        public boolean hasNext() {
+            if (this.batch != null) {
+                if (this.batch.isEmpty()) {
+                    return false;
+                }
+                if (this.ptr < this.batch.size()) {
+                    return true;
+                }
+            }
+
+            this.batch = this.session.execute(this.base::fetch);
+            this.ptr = 0;
+            return !this.batch.isEmpty();
+        }
+
+        @Override
+        public K next() {
+            if (!hasNext()) {
+                throw new NoSuchElementException();
+            }
+            this.curr = this.batch.get(this.ptr);
+            this.ptr++;
+            return this.curr.getKey();
+        }
+
+        /**
+         * Get the last read key if there was one.
+         *
+         * @return the key or null
+         */
+        @Override
+        public K getKey() {
+            return this.curr.getKey();
+        }
+
+        /**
+         * Get the last read value if there was one.
+         *
+         * @return the value or null
+         */
+        @Override
+        public V getValue() {
+            if (this.onlyKey) {
+                throw new UnsupportedOperationException("onlyKey");
+            }
+            return this.curr.getValue();
+        }
+
+        @Override
+        public void close() {
+            this.session.execute(this.base::close);
+        }
+
+    }
+
+    private static class SessionKeyList<K> extends AbstractList<K> {
+
+        final MDBSession session;
+        final List<K> base;
+
+        SessionKeyList(MDBSession session, List<K> base) {
+            this.session = session;
+            this.base = base;
+        }
+
+        @Override
+        public K get(int index) {
+            return this.session.execute(() -> this.base.get(index));
+        }
+
+        @Override
+        public int size() {
+            return this.session.execute(this.base::size);
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return this.session.execute(this.base::isEmpty);
+        }
+
+        @Override
+        public int indexOf(Object key) {
+            return this.session.execute(() -> this.base.indexOf(key));
+        }
+    }
+
+    private static class SessionEntrySet<K, V> extends MDBMap.EntrySet<K, V> {
+
+        final MDBSession session;
+        final MDBMap.EntrySet<K, V> entrySet;
+
+        SessionEntrySet(MDBSession session, SessionMap<K, V> map, MDBMap.EntrySet<K, V> entrySet) {
+            super(map);
+            this.session = session;
+            this.entrySet = entrySet;
+        }
+
+        @Override
+        public SessionEntryIterator<K, V> iterator() {
+            MDBMap.EntryIterator<K, V> it = this.session.execute(this.entrySet::iterator);
+            boolean failed = true;
+            try {
+                SessionEntryIterator<K, V> r = new SessionEntryIterator<>(this, it);
+                failed = false;
+                return r;
+            } finally {
+                if (failed) it.close();
+            }
+        }
+
+    }
+
+    private static class SessionEntryIterator<K, V> extends MDBMap.EntryIterator<K, V> {
+
+        final SessionEntrySet<K, V> entrySet;
+        final MDBMap.EntryIterator<K, V> base;
+        private List<Map.Entry<K, V>> batch;
+        private int ptr;
+
+        SessionEntryIterator(SessionEntrySet<K, V> entrySet, MDBMap.EntryIterator<K, V> base) {
+            this.entrySet = entrySet;
+            this.base = base;
+        }
+
+        @Override
+        public boolean hasNext() {
+            if (this.batch != null) {
+                if (this.batch.isEmpty()) {
+                    return false;
+                }
+                if (this.ptr < this.batch.size()) {
+                    return true;
+                }
+            }
+
+            this.batch = this.entrySet.session.execute(this.base::fetch);
+            this.ptr = 0;
+            return !this.batch.isEmpty();
+        }
+
+        @Override
+        public Map.Entry<K, V> next() {
+            if (!hasNext()) {
+                throw new NoSuchElementException();
+            }
+            Map.Entry<K, V> entry = this.batch.get(this.ptr);
+            this.ptr++;
+            return entry;
+        }
+
+        @Override
+        public void close() {
+            this.entrySet.session.execute(this.base::close);
+        }
+
+    }
+
+    public static class SessionMap<K, V> extends MDBMap<K, V> {
+
+        final MDBSession session;
+        private final MDBMap<K, V> map;
+
+        SessionMap(MDBSession session, MDBMap<K, V> map) {
+            super(map);
+            this.session = session;
+            this.map = map;
+        }
+
+        @Override
+        public V put(K key, V value) {
+            return this.session.execute(() -> this.map.put(key, value));
+        }
+
+        @Override
+        public void append(K key, V value) {
+            this.session.execute(() -> this.map.append(key, value));
+        }
+
+        @Override
+        public V putIfAbsent(K key, V value) {
+            return this.session.execute(() -> this.map.putIfAbsent(key, value));
+        }
+
+        @Override
+        public MDBMap.EntrySet<K, V> entrySet() {
+            MDBMap.EntrySet<K, V> entrySet = this.session.execute(this.map::entrySet);
+            if (entrySet instanceof EmptyEntrySet) {
+                return entrySet;
+            } else {
+                return new SessionEntrySet<>(this.session, this, entrySet);
+            }
+        }
+
+        @Override
+        public Set<K> keySet() {
+            return this.session.execute(this.map::keySet);
+        }
+
+        @Override
+        public List<K> keyList() {
+            List<K> keyList = this.session.execute(this.map::keyList);
+            return new SessionKeyList<>(this.session, keyList);
+        }
+
+        @Override
+        public K firstKey() {
+            return this.session.execute(this.map::firstKey);
+        }
+
+        @Override
+        public K lastKey() {
+            return this.session.execute(this.map::lastKey);
+        }
+
+        @Override
+        public Entry<K, V> firstEntry() {
+            return this.session.execute(this.map::firstEntry);
+        }
+
+        @Override
+        public Entry<K, V> lastEntry() {
+            return this.session.execute(this.map::lastEntry);
+        }
+
+        @Override
+        public K ceilingKey(K key) {
+            return this.session.execute(() -> this.map.ceilingKey(key));
+        }
+
+        @Override
+        public K floorKey(K key) {
+            return this.session.execute(() -> this.map.floorKey(key));
+        }
+
+        @Override
+        public K lowerKey(K key) {
+            return this.session.execute(() -> this.map.lowerKey(key));
+        }
+
+        @Override
+        public K higherKey(K key) {
+            return this.session.execute(() -> this.map.higherKey(key));
+        }
+
+        @Override
+        public K getKey(long index) {
+            return this.session.execute(() -> this.map.getKey(index));
+        }
+
+        @Override
+        public long getKeyIndex(K key) {
+            return this.session.execute(() -> this.map.getKeyIndex(key));
+        }
+
+        @Override
+        public V get(Object key) {
+            return this.session.execute(() -> this.map.get(key));
+        }
+
+        @Override
+        protected <B> SessionCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
+            MDBCursor<K, V> cursor = this.session.execute(() ->
+                    this.map.doCursor(from, to, reverse, onlyKey, dbi));
+            boolean failed = true;
+            try {
+                SessionCursor<K, V> c = new SessionCursor<>(this.session, cursor);
+                failed = false;
+                return c;
+            } finally {
+                if (failed) cursor.close();
+            }
+        }
+
+        @Override
+        public int size() {
+            return this.session.execute(this.map::size);
+        }
+
+        @Override
+        public long sizeAsLong() {
+            return this.session.execute(this.map::sizeAsLong);
+        }
+
+        @Override
+        public V remove(Object key) {
+            return this.session.execute(()-> this.map.remove(key));
+        }
+
+        @Override
+        public boolean remove(Object key, Object value) {
+            return this.session.execute(()-> this.map.remove(key, value));
+        }
+
+        @Override
+        public boolean replace(K key, V oldValue, V newValue) {
+            return this.session.execute(()-> this.map.replace(key, oldValue, newValue));
+        }
+
+        @Override
+        public V replace(K key, V value) {
+            return this.session.execute(()-> this.map.replace(key, value));
+        }
+
+        @Override
+        public boolean containsKey(Object key) {
+            return this.session.execute(()-> this.map.containsKey(key));
+        }
+
+        @Override
+        public void clear() {
+            this.session.execute(this.map::clear);
+        }
+
+        @Override
+        public void setVolatile(boolean isVolatile) {
+            this.session.execute(()-> this.map.setVolatile(isVolatile));
+        }
+
+        @Override
+        public boolean isVolatile() {
+            return this.session.execute(()-> this.map.isVolatile());
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return this.session.execute(this.map::isEmpty);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (o instanceof SessionMap) {
+                SessionMap<?, ?> s = (SessionMap<?, ?>)o;
+                return s == this || s.map == this.map;
+            } else {
+                return o == this.map;
+            }
+        }
+
+    }
+
+}

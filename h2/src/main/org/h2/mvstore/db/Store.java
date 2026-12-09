@@ -307,11 +307,11 @@ public final class Store implements StoreEngine {
 
     /**
      * Remove all temporary maps.
-     *
+     * @param session the session
      * @param objectIds the ids of the objects to keep
      */
     @Override
-    public void removeTemporaryMaps(BitSet objectIds) {
+    public void removeTemporaryMaps(SessionLocal session, BitSet objectIds) {
         for (String mapName : mvStore.getMapNames()) {
             if (mapName.startsWith("temp.")) {
                 mvStore.removeMap(mapName);

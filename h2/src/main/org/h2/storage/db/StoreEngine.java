@@ -116,10 +116,10 @@ public interface StoreEngine {
 
     /**
      * Remove all temporary maps.
-     *
+     * @param session the session
      * @param objectIds the ids of the objects to keep
      */
-    void removeTemporaryMaps(BitSet objectIds);
+    void removeTemporaryMaps(SessionLocal session, BitSet objectIds);
 
     /**
      * Store all pending changes.
