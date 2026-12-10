@@ -84,32 +84,6 @@ public class MDBTx implements Tx {
     int timeoutMillis;
 
     /**
-     * Identification of the owner of this transaction,
-     * usually the owner is a database session.
-     */
-    private final int ownerId;
-
-    /**
-     * Blocking transaction, if any
-     */
-    private volatile Tx blockingTransaction;
-
-    /**
-     * Map on which this transaction is blocked.
-     */
-    private String blockingMapName;
-
-    /**
-     * Key in blockingMap on which this transaction is blocked.
-     */
-    private Object blockingKey;
-
-    /**
-     * Whether other transaction(s) are waiting for this to close.
-     */
-    private volatile boolean notificationRequested;
-
-    /**
      * Map of transactional maps for this transaction
      */
     private final Map<String, MDBMap<?,?>> transactionMaps = new HashMap<>();
@@ -119,18 +93,23 @@ public class MDBTx implements Tx {
      */
     final IsolationLevel isolationLevel;
 
-    MDBSession mdbSession;
+    final MDBSession mdbSession;
 
     MDBTx(MDBTxEngine txEngine, int transactionId, long sequenceNum, int status, int timeoutMillis,
-          int ownerId, IsolationLevel isolationLevel, RollbackListener listener) {
+          IsolationLevel isolationLevel, RollbackListener listener, MDBSession mdbSession) {
         this.txEngine = txEngine;
         this.transactionId = transactionId;
         this.sequenceNum = sequenceNum;
         this.state.set(status);
-        setTimeoutMillis(timeoutMillis);
-        this.ownerId = ownerId;
         this.isolationLevel = isolationLevel;
         this.listener = listener;
+        this.mdbSession = mdbSession;
+        setTimeoutMillis(timeoutMillis);
+    }
+
+    @Override
+    public boolean isReadOnly() {
+        return this.mdbSession.isReadOnly();
     }
 
     @Override
@@ -171,17 +150,12 @@ public class MDBTx implements Tx {
 
     @Override
     public long setSavepoint() {
-        if (this.mdbSession == null) {
-            return this.txEngine.setSavepoint();
-        } else {
-            return this.mdbSession.setSavepoint();
-        }
+        return this.mdbSession.setSavepoint();
     }
 
     @Override
     public void rollbackToSavepoint(long savepointId) {
-        if (this.mdbSession == null) this.txEngine.rollbackToSavepoint(savepointId);
-        else this.mdbSession.rollbackToSavepoint(savepointId);
+        this.mdbSession.rollbackToSavepoint(savepointId);
     }
 
     @Override
@@ -206,14 +180,25 @@ public class MDBTx implements Tx {
 
     @Override
     public boolean hasChanges() {
-        if (this.mdbSession == null) return this.txEngine.hasChanges();
-        else return this.mdbSession.hasChanges();
+        return this.mdbSession.hasChanges();
     }
 
     @Override
     public int getBlockerId() {
-        MDBTx blocker = (MDBTx)this.blockingTransaction;
-        return blocker == null ? 0 : blocker.ownerId;
+        MDBSession writeSession = this.mdbSession.getWriteSession();
+        if (writeSession == null || this.mdbSession == writeSession) {
+            return 0;
+        }
+        Object ownerId = writeSession.getOwnerId();
+        return ownerId == null? 0: (Integer)ownerId;
+    }
+
+    /**
+     * Whether this transaction is the write blocker self or not.
+     * @return true if the transaction is the write blocker self, otherwise false
+     */
+    public boolean isBlockerSelf() {
+        return this.mdbSession.getWriteSession() == this.mdbSession;
     }
 
     @Override
@@ -249,11 +234,8 @@ public class MDBTx implements Tx {
 
     @Override
     public void setTimeoutMillis(int timeoutMillis) {
-        this.timeoutMillis = timeoutMillis > 0 ?
-                timeoutMillis : this.txEngine.timeoutMillis;
-        if (this.mdbSession != null) {
-            this.mdbSession.setLockTimeout(this.timeoutMillis);
-        }
+        this.timeoutMillis = timeoutMillis > 0 ? timeoutMillis : this.txEngine.timeoutMillis;
+        this.mdbSession.setLockTimeout(this.timeoutMillis);
     }
 
     @Override
@@ -270,17 +252,15 @@ public class MDBTx implements Tx {
             return map;
         }
 
-        MDBSession session = this.mdbSession;
         @SuppressWarnings("unchecked")
         MDBMap<String, DataType<?>> r = (MDBMap<String, DataType<?>>)txMaps.get(TYPE_REGISTRY_NAME);
         if (r == null) {
-            r = this.txEngine.openTypeRegistry(session);
+            r = this.txEngine.openTypeRegistry(this.mdbSession);
             txMaps.put(r.getName(), r);
         }
         MDBTxEngine.TxMapBuilder<K, V> builder = this.txEngine.createTxMapBuilder(r, keyType, valueType);
 
-        if (session == null) map = this.txEngine.openMap(name, builder);
-        else map = session.openMap(name, builder);
+        map = this.mdbSession.openMap(name, builder);
         txMaps.put(name, map);
 
         return map;
@@ -293,19 +273,14 @@ public class MDBTx implements Tx {
             return map;
         }
 
-        if (this.mdbSession == null) map = this.txEngine.openMap(name, builder);
-        else map = this.mdbSession.openMap(name, builder);
+        map = this.mdbSession.openMap(name, builder);
         this.transactionMaps.put(name, map);
 
         return map;
     }
 
     void notifyAllWaitingTransactions() {
-        if (this.notificationRequested) {
-            synchronized (this) {
-                notifyAll();
-            }
-        }
+        // noop
     }
 
     private void markTransactionEnd() {
@@ -421,20 +396,12 @@ public class MDBTx implements Tx {
     }
 
     public void removeMap(String name) {
-        if (this.mdbSession == null) {
-            this.txEngine.removeMap(name);
-        } else {
-            this.mdbSession.removeMap(name);
-        }
+        this.mdbSession.removeMap(name);
         this.transactionMaps.remove(name);
     }
 
     public <K, V> void removeMap(MDBMap<K, V> map) {
-        if (this.mdbSession == null) {
-            this.txEngine.removeMap(map);
-        } else {
-            this.mdbSession.removeMap(map);
-        }
+        this.mdbSession.removeMap(map);
         this.transactionMaps.remove(map.getName());
     }
 
@@ -442,19 +409,11 @@ public class MDBTx implements Tx {
         if (this.transactionMaps.containsKey(name)) {
             return true;
         }
-        if (this.mdbSession == null) {
-            return this.txEngine.hasMap(name);
-        } else {
-            return this.mdbSession.hasMap(name);
-        }
+        return this.mdbSession.hasMap(name);
     }
 
     public Set<String> getMapNames() {
-        if (this.mdbSession == null) {
-            return this.txEngine.getMapNames();
-        } else {
-            return this.mdbSession.getMapNames();
-        }
+        return this.mdbSession.getMapNames();
     }
 
 }

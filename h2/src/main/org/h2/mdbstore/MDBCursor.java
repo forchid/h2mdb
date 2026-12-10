@@ -87,11 +87,11 @@ public class MDBCursor<K, V> implements MDBKeyCursor<K> {
         try {
             CursorIterable.KeyVal<?> item;
             item = (CursorIterable.KeyVal<?>) this.iterator.next();
-            ByteBuffer b = MDBMap.buffer(item.key());
-            this.lastKey = this.map.getKeyType().read(b);
+            ByteBuffer buf = MDBMap.buffer(item.key());
+            this.lastKey = this.map.getKeyType().read(buf);
             if (!this.onlyKey) {
-                b = MDBMap.buffer(item.val());
-                this.lastValue = this.map.getValueType().read(b);
+                buf = MDBMap.buffer(item.val());
+                this.lastValue = this.map.getValueType().read(buf);
             }
             failed = false;
             return this.lastKey;

@@ -10,6 +10,7 @@ import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
 import org.h2.constraint.Constraint;
 import org.h2.constraint.ConstraintReferential;
+import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.index.Cursor;
@@ -25,6 +26,7 @@ import org.h2.result.SortOrder;
 import org.h2.storage.db.StoreTable;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
+import org.h2.table.Table;
 import org.h2.table.TableType;
 import org.h2.util.IOUtils;
 import org.h2.util.Utils;
@@ -58,6 +60,10 @@ public class MDBTable extends StoreTable {
      * Whether the table contains a CLOB or BLOB.
      */
     private final boolean containsLargeObject;
+    /**
+     * The session (if any) that has exclusively locked this table.
+     */
+    private volatile SessionLocal lockExclusiveSession;
 
     public MDBTable(CreateTableData data, MDBStoreEngine store) {
         super(data);
@@ -296,6 +302,59 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
+    public boolean isLockedExclusively() {
+        return this.lockExclusiveSession != null;
+    }
+
+    /**
+     * Check if the table is exclusively locked by this session.
+     *
+     * @param session the session
+     * @return true if it is
+     */
+    @Override
+    public boolean isLockedExclusivelyBy(SessionLocal session) {
+        if (this.lockExclusiveSession == session) {
+            return true;
+        } else {
+            MDBTx tx = (MDBTx) session.getTransaction();
+            return tx.isBlockerSelf();
+        }
+    }
+
+    @Override
+    public boolean lock(SessionLocal session, int lockType) {
+        if (super.database.getLockMode() == Constants.LOCK_MODE_OFF) {
+            session.registerTableAsUpdated(this);
+            return false;
+        }
+        if (lockType == Table.READ_LOCK) {
+            return false;
+        }
+
+        if (isLockedExclusivelyBy(session)) {
+            this.lockExclusiveSession = session;
+            return true;
+        }
+        MDBTx tx = (MDBTx) session.getTransaction();
+        if (tx.isReadOnly()) {
+            String m = "Try to lock a table exclusively in readonly transaction";
+            throw DbException.getUnsupportedException(m);
+        }
+        tx.openMap(getMapName());
+        this.lockExclusiveSession = session;
+
+        return true;
+    }
+
+    @Override
+    public void unlock(SessionLocal s) {
+        if (super.database != null && isLockedExclusivelyBy(s)) {
+            this.lockExclusiveSession = null;
+        }
+    }
+
+    @Override
     public boolean canGetRowCount(SessionLocal session) {
         return true;
     }
@@ -339,9 +398,16 @@ public class MDBTable extends StoreTable {
             // needed for session temporary indexes
             this.indexes.remove(index);
         }
+        this.primaryIndex.remove(session);
         this.indexes.clear();
         close(session);
         invalidate();
+    }
+
+    @Override
+    protected void invalidate() {
+        super.invalidate();
+        this.lockExclusiveSession = null;
     }
 
     @Override

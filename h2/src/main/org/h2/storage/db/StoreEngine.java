@@ -85,10 +85,11 @@ public interface StoreEngine {
      * @param timeoutMillis to wait for a blocking transaction
      * @param ownerId of the owner (Session?) to be reported by getBlockerId
      * @param isolationLevel of new transaction
+     * @param readOnly of new transaction
      * @return the transaction
      */
     Tx begin(RollbackListener listener, int timeoutMillis,
-             int ownerId, IsolationLevel isolationLevel);
+             int ownerId, IsolationLevel isolationLevel, boolean readOnly);
 
     /**
      * Commit all transactions that are in the committed state, and

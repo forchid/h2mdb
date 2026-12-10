@@ -778,7 +778,7 @@ public final class Database implements DataHandler, CastDataProvider {
      * @param session the session
      */
     public void verifyMetaLocked(SessionLocal session) {
-        if (!this.dbSettings.mdbStore && lockMode != Constants.LOCK_MODE_OFF) {
+        if (lockMode != Constants.LOCK_MODE_OFF) {
             if (meta != null && !meta.isLockedExclusivelyBy(session)) {
                 throw DbException.getInternalError();
             }

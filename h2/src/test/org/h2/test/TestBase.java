@@ -248,6 +248,18 @@ public abstract class TestBase {
     }
 
     /**
+     * Write a format message to system out if trace is enabled.
+     *
+     * @param f the message format
+     * @param args the message args
+     */
+    public void trace(String f, Object ...args) {
+        if (config.traceTest) {
+            println(String.format(f, args));
+        }
+    }
+
+    /**
      * Print how much memory is currently used.
      */
     protected void traceMemory() {

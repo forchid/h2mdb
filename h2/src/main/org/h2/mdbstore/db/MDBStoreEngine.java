@@ -155,8 +155,8 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
-                    IsolationLevel isolationLevel) {
-        return this.txEngine.begin(listener, timeoutMillis, ownerId, isolationLevel);
+                    IsolationLevel isolationLevel, boolean readOnly) {
+        return this.txEngine.begin(listener, timeoutMillis, ownerId, isolationLevel, readOnly);
     }
 
     @Override

@@ -296,8 +296,8 @@ public final class Store implements StoreEngine {
 
     @Override
     public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
-                    IsolationLevel isolationLevel) {
-        return this.transactionStore.begin(listener, timeoutMillis, ownerId, isolationLevel);
+                    IsolationLevel isolationLevel, boolean readOnly) {
+        return this.transactionStore.begin(listener, timeoutMillis, ownerId, isolationLevel, readOnly);
     }
 
     @Override

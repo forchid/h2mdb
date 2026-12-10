@@ -459,7 +459,7 @@ public class TransactionStore implements TxEngine {
      */
     @Override
     public Transaction begin() {
-        return begin(RollbackListener.NONE, timeoutMillis, 0, IsolationLevel.READ_COMMITTED);
+        return begin(RollbackListener.NONE, timeoutMillis, 0, IsolationLevel.READ_COMMITTED, false);
     }
 
     /**
@@ -468,11 +468,12 @@ public class TransactionStore implements TxEngine {
      * @param timeoutMillis to wait for a blocking transaction
      * @param ownerId of the owner (Session?) to be reported by getBlockerId
      * @param isolationLevel of new transaction
+     * @param readOnly of new transaction
      * @return the transaction
      */
     @Override
     public Transaction begin(RollbackListener listener, int timeoutMillis, int ownerId,
-            IsolationLevel isolationLevel) {
+            IsolationLevel isolationLevel, boolean readOnly) {
         return registerTransaction(0, Transaction.STATUS_OPEN, null, 0,
                 timeoutMillis, ownerId, isolationLevel, listener);
     }

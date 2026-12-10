@@ -1649,7 +1649,8 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 getDatabase().shutdownImmediately();
                 throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, backgroundException);
             }
-            transaction = store.begin(this, this.lockTimeout, id, isolationLevel);
+            boolean readOnly = this.database.isReadOnly();
+            transaction = store.begin(this, this.lockTimeout, id, isolationLevel, readOnly);
             startStatement = -1;
         }
         return transaction;

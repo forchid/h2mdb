@@ -168,7 +168,7 @@ public class MDBTxEngine implements TxEngine {
      */
     @Override
     public MDBTx begin() {
-        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.READ_COMMITTED);
+        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.READ_COMMITTED, false);
     }
 
     /**
@@ -177,11 +177,12 @@ public class MDBTxEngine implements TxEngine {
      * @param timeoutMillis to wait for a blocking transaction
      * @param ownerId of the owner (Session?) to be reported by getBlockerId
      * @param isolationLevel of new transaction
+     * @param readOnly of new transaction
      * @return the transaction
      */
      @Override
      public MDBTx begin(RollbackListener listener, int timeoutMillis, int ownerId,
-                        IsolationLevel isolationLevel) {
+                        IsolationLevel isolationLevel, boolean readOnly) {
          int transactionId;
          long sequenceNo;
          boolean success;
@@ -202,13 +203,12 @@ public class MDBTxEngine implements TxEngine {
          boolean failed = true;
          try {
              assert !this.committingTransactions.get().get(transactionId);
-             MDBTx tx = new MDBTx(this, transactionId, sequenceNo,
-                     Tx.STATUS_OPEN, timeoutMillis, ownerId, isolationLevel, listener);
+             MDBSession mdbSession = this.store.openSession(ownerId, readOnly, timeoutMillis);
+             MDBTx tx = new MDBTx(this, transactionId, sequenceNo, Tx.STATUS_OPEN,
+                     timeoutMillis, isolationLevel, listener, mdbSession);
 
              assert this.transactions.get(transactionId) == null;
              this.transactions.set(transactionId, tx);
-             if (this.db.isRemote()) this.store.begin(tx.isReadOnly());
-             else tx.mdbSession = this.store.openSession(tx.isReadOnly(), timeoutMillis);
              failed = false;
 
              return tx;
@@ -255,8 +255,7 @@ public class MDBTxEngine implements TxEngine {
             return;
         }
 
-        if (t.mdbSession == null) this.store.commit();
-        else t.mdbSession.commit();
+        t.mdbSession.commit();
         t.notifyAllWaitingTransactions();
     }
 
@@ -265,8 +264,7 @@ public class MDBTxEngine implements TxEngine {
      * @param t transaction to rollback
      */
     void rollback(MDBTx t) {
-        if (t.mdbSession == null) this.store.rollback();
-        else t.mdbSession.rollback();
+        t.mdbSession.rollback();
         t.notifyAllWaitingTransactions();
     }
 

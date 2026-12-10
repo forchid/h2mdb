@@ -29,23 +29,28 @@ public class MDBSession implements AutoCloseable {
     final long id = ID.getAndIncrement();
 
     private final Lock lock;
-    Semaphore writeSem;
     private long lockTimeout;
     private volatile boolean closed;
 
     final MDBStore store;
+    final Object ownerId;
     final boolean readOnly;
     final Executor executor;
 
-    private Thread writer;
     private MDBStore.LocalTxn txnState;
 
-    MDBSession(MDBStore store, boolean readOnly, long lockTimeout, Executor executor) {
+    MDBSession(MDBStore store, Object ownerId, boolean readOnly,
+               long lockTimeout, Executor executor) {
         this.store = store;
+        this.ownerId = ownerId;
         this.readOnly = readOnly;
         this.lock = new ReentrantLock();
         this.lockTimeout = lockTimeout;
         this.executor = executor;
+    }
+
+    public Object getOwnerId() {
+        return this.ownerId;
     }
 
     public boolean isReadOnly() {
@@ -62,8 +67,17 @@ public class MDBSession implements AutoCloseable {
      * @return the write thread name, or null if no.
      */
     public String getWriter() {
-        Thread t = this.writer;
+        Thread t = this.store.writeSem.getWriter();
         return t == null? null: t.getName();
+    }
+
+    public MDBSession getWriteSession() {
+        Object holder = this.store.writeSem.getHolder();
+        if (holder instanceof MDBSession) {
+            return (MDBSession)holder;
+        } else {
+            return null;
+        }
     }
 
     public boolean hasChanges() {
@@ -195,7 +209,12 @@ public class MDBSession implements AutoCloseable {
     }
 
     private boolean hasActiveTx() {
-        return (this.txnState != null || this.writeSem != null);
+        return (this.txnState != null || this.store.writeSem.heldWriteSem(this));
+    }
+
+    @Override
+    public String toString() {
+        return "MDBSession-"+ this.id;
     }
 
     @Override
@@ -322,35 +341,20 @@ public class MDBSession implements AutoCloseable {
     }
 
     private boolean isWriterSelf() {
-        return this.writer == Thread.currentThread();
+        return this.store.writeSem.isWriter();
     }
 
     private boolean tryAcquireResources() {
         boolean isNew = false;
-        if (!this.readOnly && this.writeSem == null) {
-            Semaphore sem = this.store.writeSem;
-            try {
-                long timeout = this.lockTimeout;
-                if (timeout <= 0) {
-                    sem.acquire();
-                } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
-                    String m = "Opening write txn timeout("+ timeout +"ms)";
-                    throw new MDBStore.LockTimeoutException(m);
-                }
-                this.writeSem = sem;
-                isNew = true;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new MDBStore.StoreInterruptedException("Opening write txn interrupted", e);
-            }
+        if (!this.readOnly) {
+            isNew = this.store.writeSem.acquire(this, this.lockTimeout);
         }
         return isNew;
     }
 
     private void tryReleaseResources() {
-        if (!this.readOnly && this.writeSem != null) {
-            this.writeSem.release();
-            this.writeSem = null;
+        if (!this.readOnly) {
+            this.store.writeSem.release(this);
         }
     }
 
@@ -364,9 +368,8 @@ public class MDBSession implements AutoCloseable {
             // is different with the reader txn.
             MDBStore.LocalTxn localTxn = this.store.localTxn.get();
             if (localTxn == null) {
-                this.store.writeSession.set(this);
+                this.store.writeSem.setWriter(this, Thread.currentThread());
                 this.store.begin(false);
-                this.writer = Thread.currentThread();
             }
         }
     }
@@ -383,14 +386,10 @@ public class MDBSession implements AutoCloseable {
                 this.store.localTxn.remove();
             }
             this.txnState = txnState;
+            return true;
         } else {
-            if (txnState == null) {
-                this.store.writeSession.remove();
-            } else {
-                return false;
-            }
+            return txnState == null;
         }
-        return true;
     }
 
     private void checkNotClosed() {

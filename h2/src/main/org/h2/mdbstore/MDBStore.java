@@ -77,8 +77,7 @@ public class MDBStore implements AutoCloseable {
     // The read or write executor for MDBSession.
     private final Executor readExecutor;
     private final ExecutorService writeExecutor;
-    final Semaphore writeSem = new Semaphore(1);
-    final ThreadLocal<MDBSession> writeSession = new ThreadLocal<>();
+    final WriteSemaphore writeSem = new WriteSemaphore();
 
     MDBStore(Builder builder) {
         this.fileName = builder.fileName;
@@ -410,22 +409,7 @@ public class MDBStore implements AutoCloseable {
         // Support single writer and waiting timeout
         if (!readOnly) {
             checkOpen();
-            MDBSession writeSession = this.writeSession.get();
-            Semaphore sem = this.writeSem;
-            if (writeSession == null || writeSession.writeSem != sem) {
-                try {
-                    long timeout = this.lockTimeout;
-                    if (timeout <= 0) {
-                        sem.acquire();
-                    } else if (!sem.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
-                        throw new LockTimeoutException("Opening write txn timeout");
-                    }
-                    // ok.
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new StoreInterruptedException("Opening write txn interrupted", e);
-                }
-            }
+            this.writeSem.acquire(Thread.currentThread(), this.lockTimeout);
         }
 
         Txn<?> tx = null;
@@ -595,8 +579,8 @@ public class MDBStore implements AutoCloseable {
         }
         long n = this.txnCounter.decrementAndGet();
         try {
-            if (!readOnly && this.writeSession.get() == null) {
-                this.writeSem.release();
+            if (!readOnly) {
+                this.writeSem.release(Thread.currentThread());
             }
         } finally {
             Thread closer = this.closingThread.get();
@@ -776,6 +760,7 @@ public class MDBStore implements AutoCloseable {
             if (!isShared && !internal) {
                 Integer state = this.mapStates.get(name);
                 if (state == null) {
+                    // A new or deleted map.
                     this.mapStates.put(name, map.getState());
                 } else {
                     map.setState(state);
@@ -795,27 +780,32 @@ public class MDBStore implements AutoCloseable {
 
     /**
      * Open a session to this MDBStore for supporting multi-thread, cross-thread or virtual thread.
+     * @param ownerId the session owner id
      * @param readOnly the read-only flag
      * @param lockTimeout the lock timeout(ms). if it's 0, then using the {@link MDBStore}'s timeout.
      *                    It is only applied to a write transaction.
      * @return a new session
      */
-    public MDBSession openSession(boolean readOnly, long lockTimeout) {
+    public MDBSession openSession(Object ownerId, boolean readOnly, long lockTimeout) {
         checkOpen();
         if (lockTimeout == 0) {
             lockTimeout = this.lockTimeout;
         }
         MDBSession session;
         if (readOnly) {
-            session = new MDBSession(this, true, lockTimeout, this.readExecutor);
+            session = new MDBSession(this, ownerId, true, lockTimeout, this.readExecutor);
         } else {
-            session = new MDBSession(this, false, lockTimeout, this.writeExecutor);
+            session = new MDBSession(this, ownerId,false, lockTimeout, this.writeExecutor);
         }
         return session;
     }
 
+    public MDBSession openSession(boolean readOnly, long lockTimeout) {
+        return openSession(null, readOnly, lockTimeout);
+    }
+
     public MDBSession openSession(boolean readOnly) {
-        return openSession(readOnly, 0);
+        return openSession(null, readOnly, 0);
     }
 
     /**
@@ -825,7 +815,7 @@ public class MDBStore implements AutoCloseable {
      * @return a new session
      */
     public MDBSession openSession() {
-        return openSession(isReadOnly(), 0);
+        return openSession(null, isReadOnly(), 0);
     }
 
     <K, V> void saveState(MDBMap<K,V> map, int newState) {
@@ -1325,6 +1315,82 @@ public class MDBStore implements AutoCloseable {
         } else {
             throw new IllegalArgumentException("bufferProxy");
         }
+    }
+
+    static class WriteSemaphore {
+
+        // The holder is a MDBSession or a thread.
+        private final AtomicReference<Object> holder;
+        private Thread writer;
+        private final Semaphore sem;
+
+        private WriteSemaphore() {
+            this.holder = new AtomicReference<>();
+            this.sem = new Semaphore(1);
+        }
+
+        boolean heldWriteSem(Object holder) {
+            return isHolder(holder) || isWriter();
+        }
+
+        Object getHolder() {
+            return this.holder.get();
+        }
+
+        boolean isHolder(Object holder) {
+            return this.holder.get() == holder;
+        }
+
+        boolean isWriter() {
+            return Thread.currentThread() == this.writer;
+        }
+
+        Thread getWriter() {
+            return this.writer;
+        }
+
+        void setWriter(Object holder, Thread writer) {
+            if (heldWriteSem(holder)) this.writer = writer;
+        }
+
+        /**
+         * Acquire this semaphore.
+         *
+         * @param holder the semaphore holder
+         * @param timeoutMs the timeout(ms)
+         * @return true if acquired at this call, and false if acquired at last call
+         * @throws LockTimeoutException if timeout
+         * @throws StoreInterruptedException if interrupted
+         */
+        boolean acquire(Object holder, long timeoutMs) throws LockTimeoutException, StoreInterruptedException {
+            if (heldWriteSem(holder)) {
+                return false;
+            }
+
+            try {
+                if (timeoutMs <= 0) {
+                    this.sem.acquire();
+                } else if (!this.sem.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS)) {
+                    String m = holder + " opening write txn timeout("+ timeoutMs +"ms)";
+                    throw new LockTimeoutException(m);
+                }
+                // ok.
+                this.holder.set(holder);
+                this.writer = (holder instanceof Thread)? (Thread) holder: null;
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new StoreInterruptedException(holder + " opening write txn interrupted", e);
+            }
+        }
+
+        void release(Object holder) {
+            if (this.holder.compareAndSet(holder, null)) {
+                this.writer = null;
+                this.sem.release();
+            }
+        }
+
     }
 
     public static class NotOpenException extends LmdbException {

@@ -10,7 +10,6 @@ import org.h2.command.query.Select;
 import org.h2.test.TestBase;
 import org.h2.test.mdb.TestDbBase;
 import org.h2.tools.SimpleResultSet;
-import org.h2.util.IOUtils;
 import org.h2.value.ValueInteger;
 
 import java.sql.*;
@@ -55,10 +54,10 @@ public class TestMDBIndex extends TestDbBase {
             testConcurrentUpdate();
         } finally {
             config.lockTimeout = to;
-        }/*
+        }
         testNonUniqueHashIndex();
         testRenamePrimaryKey();
-        testRandomized();
+        testRandomized();/*
         testDescIndex();
         testHashIndex();
         testCompoundIndex_4161();
@@ -169,7 +168,7 @@ public class TestMDBIndex extends TestDbBase {
                     "constraint abc unique(name, id))");
             testErrorMessage("ABC INDEX PUBLIC.ABC_INDEX_2 ON PUBLIC.TEST(NAME NULLS FIRST, ID NULLS FIRST)");
         } finally {
-            this.conn.close();
+            disconnect();
         }
     }
 
@@ -209,7 +208,7 @@ public class TestMDBIndex extends TestDbBase {
             }
             stat.execute("drop table test");
         } finally {
-            this.conn.close();
+            disconnect();
         }
     }
 
@@ -317,40 +316,43 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testNonUniqueHashIndex() throws SQLException {
         reconnect();
-        stat.execute("create memory table test(id bigint, data bigint)");
-        stat.execute("create hash index on test(id)");
-        Random rand = new Random(1);
-        PreparedStatement prepInsert = conn.prepareStatement(
-                "insert into test values(?, ?)");
-        PreparedStatement prepDelete = conn.prepareStatement(
-                "delete from test where id=?");
-        PreparedStatement prepSelect = conn.prepareStatement(
-                "select count(*) from test where id=?");
-        HashMap<Long, Integer> map = new HashMap<>();
-        for (int i = 0; i < 1000; i++) {
-            long key = rand.nextInt(10) * 1000000000L;
-            Integer r = map.get(key);
-            int result = r == null ? 0 : (int) r;
-            if (rand.nextBoolean()) {
-                prepSelect.setLong(1, key);
-                ResultSet rs = prepSelect.executeQuery();
-                rs.next();
-                assertEquals(result, rs.getInt(1));
-            } else {
+        try {
+            stat.execute("create memory table test(id bigint, data bigint)");
+            stat.execute("create hash index on test(id)");
+            Random rand = new Random(1);
+            PreparedStatement prepInsert = conn.prepareStatement(
+                    "insert into test values(?, ?)");
+            PreparedStatement prepDelete = conn.prepareStatement(
+                    "delete from test where id=?");
+            PreparedStatement prepSelect = conn.prepareStatement(
+                    "select count(*) from test where id=?");
+            HashMap<Long, Integer> map = new HashMap<>();
+            for (int i = 0; i < 1000; i++) {
+                long key = rand.nextInt(10) * 1000000000L;
+                Integer r = map.get(key);
+                int result = r == null ? 0 : (int) r;
                 if (rand.nextBoolean()) {
-                    prepInsert.setLong(1, key);
-                    prepInsert.setInt(2, rand.nextInt());
-                    prepInsert.execute();
-                    map.put(key, result + 1);
+                    prepSelect.setLong(1, key);
+                    ResultSet rs = prepSelect.executeQuery();
+                    rs.next();
+                    assertEquals(result, rs.getInt(1));
                 } else {
-                    prepDelete.setLong(1, key);
-                    prepDelete.execute();
-                    map.put(key, 0);
+                    if (rand.nextBoolean()) {
+                        prepInsert.setLong(1, key);
+                        prepInsert.setInt(2, rand.nextInt());
+                        prepInsert.execute();
+                        map.put(key, result + 1);
+                    } else {
+                        prepDelete.setLong(1, key);
+                        prepDelete.execute();
+                        map.put(key, 0);
+                    }
                 }
             }
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
         }
-        stat.execute("drop table test");
-        conn.close();
     }
 
     private void testRenamePrimaryKey() throws SQLException {
@@ -358,55 +360,63 @@ public class TestMDBIndex extends TestDbBase {
             return;
         }
         reconnect();
-        stat.execute("create table test(id int not null)");
-        stat.execute("alter table test add constraint x primary key(id)");
-        ResultSet rs;
-        rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
-        rs.next();
-        String old = rs.getString("INDEX_NAME");
-        stat.execute("alter index " + old + " rename to y");
-        rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
-        rs.next();
-        assertEquals("Y", rs.getString("INDEX_NAME"));
-        reconnect();
-        rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
-        rs.next();
-        assertEquals("Y", rs.getString("INDEX_NAME"));
-        stat.execute("drop table test");
+        try {
+            stat.execute("create table test(id int not null)");
+            stat.execute("alter table test add constraint x primary key(id)");
+            ResultSet rs;
+            rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
+            rs.next();
+            String old = rs.getString("INDEX_NAME");
+            stat.execute("alter index " + old + " rename to y");
+            rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
+            rs.next();
+            assertEquals("Y", rs.getString("INDEX_NAME"));
+            reconnect();
+            rs = conn.getMetaData().getIndexInfo(null, null, "TEST", true, false);
+            rs.next();
+            assertEquals("Y", rs.getString("INDEX_NAME"));
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
+        }
     }
 
     private void testRandomized() throws SQLException {
         boolean reopen = !config.memory;
         Random rand = new Random(1);
         reconnect();
-        stat.execute("drop all objects");
-        stat.execute("CREATE TABLE TEST(ID identity default on null)");
-        int len = getSize(100, 1000);
-        for (int i = 0; i < len; i++) {
-            switch (rand.nextInt(4)) {
-            case 0:
-                if (rand.nextInt(10) == 0) {
-                    if (reopen) {
-                        trace("reconnect");
-                        reconnect();
-                    }
+        try {
+            stat.execute("drop all objects");
+            stat.execute("CREATE TABLE TEST(ID identity default on null)");
+            int len = getSize(100, 1000);
+            for (int i = 0; i < len; i++) {
+                switch (rand.nextInt(4)) {
+                    case 0:
+                        if (rand.nextInt(10) == 0) {
+                            if (reopen) {
+                                trace("reconnect");
+                                reconnect();
+                            }
+                        }
+                        break;
+                    case 1:
+                        trace("insert");
+                        stat.execute("insert into test(id) values(null)");
+                        break;
+                    case 2:
+                        trace("delete");
+                        stat.execute("delete from test");
+                        break;
+                    case 3:
+                        trace("insert 1-100");
+                        stat.execute("insert into test select null from system_range(1, 100)");
+                        break;
                 }
-                break;
-            case 1:
-                trace("insert");
-                stat.execute("insert into test(id) values(null)");
-                break;
-            case 2:
-                trace("delete");
-                stat.execute("delete from test");
-                break;
-            case 3:
-                trace("insert 1-100");
-                stat.execute("insert into test select null from system_range(1, 100)");
-                break;
             }
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
         }
-        stat.execute("drop table test");
     }
 
     private void testHashIndex() throws SQLException {
@@ -452,12 +462,16 @@ public class TestMDBIndex extends TestDbBase {
     }
 
     private void reconnect() throws SQLException {
+        disconnect();
+        conn = getConnection("index");
+        stat = conn.createStatement();
+    }
+
+    private void disconnect() throws SQLException {
         if (conn != null) {
             conn.close();
             conn = null;
         }
-        conn = getConnection("index");
-        stat = conn.createStatement();
     }
 
     private void testDescIndex() throws SQLException {
@@ -709,7 +723,7 @@ public class TestMDBIndex extends TestDbBase {
             assertEquals(1,
                     getValue("select count(*) from hash_index_test where id = 1"));
         } finally {
-            IOUtils.closeSilently(this.conn);
+            disconnect();
         }
     }
 
