@@ -214,7 +214,7 @@ public class MDBSession implements AutoCloseable {
 
     @Override
     public String toString() {
-        return "MDBSession-"+ this.id;
+        return "MDBSession#"+ this.id;
     }
 
     @Override
@@ -382,11 +382,9 @@ public class MDBSession implements AutoCloseable {
     private boolean cleanup() {
         MDBStore.LocalTxn txnState = this.store.localTxn.get();
         if (this.readOnly) {
-            if (txnState != null) {
-                this.store.localTxn.remove();
-            }
+            if (txnState != null) this.store.localTxn.remove();
             this.txnState = txnState;
-            return true;
+            return false;
         } else {
             return txnState == null;
         }

@@ -369,7 +369,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
     public void truncate(SessionLocal session) {
         MDBMap<Long, SearchRow> map = getMap(session);
         if (this.mdbTable.getContainsLargeObject()) {
-            super.database.getLobStorage().removeAllForTable(this.table.getId());
+            super.database.getLobStorage().removeAllForTable(session, this.table.getId());
         }
         map.clear();
     }

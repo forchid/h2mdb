@@ -7628,10 +7628,10 @@ public final class Parser extends ParserBase {
             read("CHARACTERISTICS");
             read(AS);
             read("TRANSACTION");
-            return parseSetTransactionMode();
+            return parseSetTransactionCharacteristics();
         } else if (readIf("TRANSACTION")) {
             // TODO should affect only the current transaction
-            return parseSetTransactionMode();
+            return parseSetTransactionCharacteristics();
         } else if (readIf("TIME")) {
             read("ZONE");
             Set command = new Set(session, SetTypes.TIME_ZONE);
@@ -7697,9 +7697,41 @@ public final class Parser extends ParserBase {
         }
     }
 
-    private Prepared parseSetTransactionMode() {
+    private Prepared parseSetTransactionCharacteristics() {
         IsolationLevel isolationLevel;
-        read("ISOLATION");
+        Boolean readOnly;
+
+        if (readIf("ISOLATION")) {
+            isolationLevel = parseTransactionIsolationLevel();
+            if (readIf("READ")) {
+                readOnly = parseTransactionReadWriteMode();
+            } else {
+                readOnly = null;
+            }
+        } else {
+            read("READ");
+            readOnly = parseTransactionReadWriteMode();
+            if (readIf("ISOLATION")) {
+                isolationLevel = parseTransactionIsolationLevel();
+            } else {
+                isolationLevel = null;
+            }
+        }
+
+        return new SetSessionCharacteristics(this.session, isolationLevel, readOnly);
+    }
+
+    private boolean parseTransactionReadWriteMode() {
+        if (readIf("ONLY")) {
+            return true;
+        } else {
+            read("WRITE");
+            return false;
+        }
+    }
+
+    private IsolationLevel parseTransactionIsolationLevel() {
+        IsolationLevel isolationLevel;
         read("LEVEL");
         if (readIf("READ")) {
             if (readIf("UNCOMMITTED")) {
@@ -7717,7 +7749,7 @@ public final class Parser extends ParserBase {
             read("SERIALIZABLE");
             isolationLevel = IsolationLevel.SERIALIZABLE;
         }
-        return new SetSessionCharacteristics(session, isolationLevel);
+        return isolationLevel;
     }
 
     private Expression readExpressionOrIdentifier() {

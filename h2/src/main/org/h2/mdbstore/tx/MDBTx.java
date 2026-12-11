@@ -122,20 +122,18 @@ public class MDBTx implements Tx {
     public void commit() {
         assert !this.txEngine.isTransactionClosed(this.transactionId);
         setStatus(STATUS_COMMITTED);
-        this.txEngine.commit(this);
-        markTransactionEnd();
+        this.mdbSession.commit();
         close(null);
     }
 
     @Override
     public void rollback() {
-        markTransactionEnd();
         Throwable ex = null;
         boolean wasActive = false;
         try {
             int lastState = setStatus(STATUS_ROLLED_BACK);
             wasActive = isActive(getStatus(lastState));
-            this.txEngine.rollback(this);
+            this.mdbSession.rollback();;
         } catch (Throwable e) {
             if (wasActive) {
                 ex = e;
@@ -150,7 +148,11 @@ public class MDBTx implements Tx {
 
     @Override
     public long setSavepoint() {
-        return this.mdbSession.setSavepoint();
+        try {
+            return this.mdbSession.setSavepoint();
+        } catch (LmdbException e) {
+            throw this.txEngine.convertLmdbException(e);
+        }
     }
 
     @Override
@@ -279,14 +281,6 @@ public class MDBTx implements Tx {
         return map;
     }
 
-    void notifyAllWaitingTransactions() {
-        // noop
-    }
-
-    private void markTransactionEnd() {
-        // noop
-    }
-
     /**
      * Check whether this transaction is open or prepared.
      */
@@ -312,7 +306,7 @@ public class MDBTx implements Tx {
     /**
      * Transition this transaction into a closed state.
      */
-    void closeIt() {
+    void doClose() {
         this.transactionMaps.clear();
         setStatus(STATUS_CLOSED);
     }

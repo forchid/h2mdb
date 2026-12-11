@@ -372,7 +372,7 @@ public final class MVPrimaryIndex extends MVIndex<Long, SearchRow> {
     @Override
     public void truncate(SessionLocal session) {
         if (mvTable.getContainsLargeObject()) {
-            database.getLobStorage().removeAllForTable(table.getId());
+            database.getLobStorage().removeAllForTable(session, table.getId());
         }
         getMap(session).clear();
     }

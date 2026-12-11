@@ -17,10 +17,20 @@ import org.h2.result.ResultInterface;
 public class SetSessionCharacteristics extends Prepared {
 
     private final IsolationLevel isolationLevel;
+    private final Boolean readOnly;
 
     public SetSessionCharacteristics(SessionLocal session, IsolationLevel isolationLevel) {
+        this(session, isolationLevel, null);
+    }
+
+    public SetSessionCharacteristics(SessionLocal session, boolean readOnly) {
+        this(session, null, readOnly);
+    }
+
+    public SetSessionCharacteristics(SessionLocal session, IsolationLevel isolationLevel, Boolean readOnly) {
         super(session);
         this.isolationLevel = isolationLevel;
+        this.readOnly = readOnly;
     }
 
     @Override
@@ -30,7 +40,14 @@ public class SetSessionCharacteristics extends Prepared {
 
     @Override
     public long update() {
-        session.setIsolationLevel(isolationLevel);
+        if (this.readOnly != null) {
+            this.session.setReadOnly(this.readOnly);
+        }
+
+        if (this.isolationLevel != null) {
+            this.session.setIsolationLevel(this.isolationLevel);
+        }
+
         return 0;
     }
 

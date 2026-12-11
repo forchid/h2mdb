@@ -7,17 +7,30 @@
 package org.h2.test.mdb;
 
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 public final class Utils {
 
-    private static final ThreadFactory damonTf = r -> {
-        Thread t = new Thread(r, "h2mdb-tester");
+    private static final AtomicLong concId = new AtomicLong();
+    private static final AtomicLong serlId = new AtomicLong();
+
+    private static final ThreadFactory concTf = r -> {
+        String s = "h2mdb-test-c" + concId.getAndIncrement();
+        Thread t = new Thread(r, s);
         t.setDaemon(true);
         return t;
     };
-    static final ExecutorService concExecutor = Executors.newFixedThreadPool(10, damonTf);
-    static final ExecutorService serlExecutor = Executors.newFixedThreadPool(1, damonTf);
+
+    private static final ThreadFactory serlTf = r -> {
+        String s = "h2mdb-test-s"+ serlId.getAndIncrement();
+        Thread t = new Thread(r, s);
+        t.setDaemon(true);
+        return t;
+    };
+
+    static final ExecutorService concExecutor = Executors.newFixedThreadPool(10, concTf);
+    static final ExecutorService serlExecutor = Executors.newFixedThreadPool(1, serlTf);
 
     private Utils() {
         // NOOP

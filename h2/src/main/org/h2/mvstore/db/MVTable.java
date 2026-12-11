@@ -594,7 +594,7 @@ public class MVTable extends StoreTable {
         if (containsLargeObject) {
             // unfortunately, the data is gone on rollback
             truncate(session);
-            database.getLobStorage().removeAllForTable(getId());
+            database.getLobStorage().removeAllForTable(session, getId());
             database.lockMeta(session);
         }
         database.getStore().removeTable(this);

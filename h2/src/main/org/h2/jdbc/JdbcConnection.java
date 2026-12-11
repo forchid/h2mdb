@@ -555,7 +555,8 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
 
     /**
      * According to the JDBC specs, this setting is only a hint to the database
-     * to enable optimizations - it does not cause writes to be prohibited.
+     * to enable optimizations - only applicable to the MDB storage engine, it
+     * does not cause writes to be prohibited in the MVCC storage engine.
      *
      * @param readOnly ignored
      * @throws SQLException if the connection is closed
@@ -567,15 +568,23 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
                 debugCode("setReadOnly(" + readOnly + ')');
             }
             checkClosed();
+
+            Session session = this.session;
+            session.lock();
+            try {
+                session.setReadOnly(readOnly);
+            } finally {
+                session.unlock();
+            }
         } catch (Exception e) {
             throw logAndConvert(e);
         }
     }
 
     /**
-     * Returns true if the database is read-only.
+     * Returns true if the session is read-only, default is of the database.
      *
-     * @return if the database is read-only
+     * @return if the session is read-only
      * @throws SQLException if the connection is closed
      */
     @Override

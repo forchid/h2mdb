@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.net.Socket;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.List;
+
 import org.h2.api.DatabaseEventListener;
 import org.h2.api.ErrorCode;
 import org.h2.api.JavaObjectSerializer;
@@ -74,6 +76,7 @@ public final class SessionRemote extends Session implements DataHandler {
     public static final int SESSION_PREPARE_READ_PARAMS2 = 18;
     public static final int GET_JDBC_META = 19;
     public static final int COMMAND_EXECUTE_BATCH_UPDATE = 20;
+    public static final int SESSION_SET_READONLY = 32;
 
     public static final int STATUS_ERROR = 0;
     public static final int STATUS_OK = 1;
@@ -1023,10 +1026,30 @@ public final class SessionRemote extends Session implements DataHandler {
     }
 
     @Override
+    public void setReadOnly(boolean readOnly) {
+        lock();
+        try {
+            List<Transfer> transferList = this.transferList;
+            for (int i = 0, count = 0; i < transferList.size(); i++) {
+                Transfer transfer = transferList.get(i);
+                try {
+                    traceOperation("SESSION_SET_READONLY", readOnly ? 1 : 0);
+                    transfer.writeInt(SessionRemote.SESSION_SET_READONLY).
+                            writeBoolean(readOnly);
+                    done(transfer);
+                } catch (IOException e) {
+                    removeServer(e, i--, ++count);
+                }
+            }
+        } finally {
+            unlock();
+        }
+    }
+
+    @Override
     public boolean zeroBasedEnums() {
         return false;
     }
-
 
     /**
      * Re-create the session state using the stored sessionState list.

@@ -41,7 +41,6 @@ import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
 import org.h2.mvstore.db.MVIndex;
 import org.h2.mvstore.db.MVTable;
-import org.h2.mvstore.tx.Transaction;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
@@ -153,6 +152,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     private final ArrayList<Table> locks = Utils.newSmallArrayList();
     private final Set<Table> updates = new HashSet<>();
     private boolean autoCommit = true;
+    private boolean readOnly;
     private Random random;
     private int lockTimeout;
 
@@ -274,8 +274,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         Schema mainSchema = database.getMainSchema();
         this.currentSchemaName = mainSchema != null ? mainSchema.getName()
                 : database.sysIdentifier(Constants.SCHEMA_MAIN);
-        timeZone = DateTimeUtils.getTimeZone();
-        sessionStart = DateTimeUtils.currentTimestamp(timeZone, commandStartOrEnd = Instant.now());
+        this.timeZone = DateTimeUtils.getTimeZone();
+        this.sessionStart = DateTimeUtils.currentTimestamp(timeZone, commandStartOrEnd = Instant.now());
+        this.readOnly = database.isReadOnly();
     }
 
     public void setLazyQueryExecution(boolean lazyQueryExecution) {
@@ -879,7 +880,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     @Override
     public boolean hasPendingTransaction() {
         Tx tx = transaction;
-        return containsUncommitted(tx) && tx.getStatus() != Transaction.STATUS_PREPARED;
+        return containsUncommitted(tx) && tx.getStatus() != Tx.STATUS_PREPARED;
     }
 
     /**
@@ -917,12 +918,15 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         // this is the only operation that can be invoked concurrently
         // so, we should prevent double-closure
         if (state.getAndSet(State.CLOSED) != State.CLOSED) {
+            // Note that here has race conditions such as the another thread has already
+            // executed near `parser.prepareCommand()` in this session method `prepareLocal()`,
+            // so here must sync by using this session lock.
+            lock();
             try {
                 if (queryCache != null) {
                     queryCache.clear();
                 }
                 database.throwLastBackgroundException();
-
                 database.checkPowerOff();
 
                 // release any open table locks
@@ -942,9 +946,13 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 // want to take the meta lock using the system session.
                 database.unlockMeta(this);
             } finally {
-                database.removeSession(this);
-                database = null;
-                user = null;
+                try {
+                    database.removeSession(this);
+                    database = null;
+                    user = null;
+                } finally {
+                    unlock();
+                }
             }
         }
     }
@@ -1649,8 +1657,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 getDatabase().shutdownImmediately();
                 throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, backgroundException);
             }
-            boolean readOnly = this.database.isReadOnly();
-            transaction = store.begin(this, this.lockTimeout, id, isolationLevel, readOnly);
+            transaction = store.begin(this, this.lockTimeout, id, isolationLevel, this.readOnly);
             startStatement = -1;
         }
         return transaction;
@@ -2147,6 +2154,15 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         } else {
             THREAD_LOCAL_SESSION.set(oldSession);
         }
+    }
+
+    public boolean isReadOnly() {
+        return this.readOnly;
+    }
+
+    @Override
+    public void setReadOnly(boolean readOnly) {
+        this.readOnly = readOnly;
     }
 
     private CompareMode getCompareMode() {

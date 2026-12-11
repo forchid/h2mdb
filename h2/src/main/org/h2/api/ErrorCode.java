@@ -316,6 +316,14 @@ public class ErrorCode {
      */
     public static final int CHECK_CONSTRAINT_INVALID = 23514;
 
+    // 25: invalid transaction state
+
+    /**
+     * The error with code <code>25006</code> is thrown when
+     * try to write any in a readOnly transaction.
+     */
+    public static final int WRITE_READ_ONLY_TRANSACTION = 25006;
+
     // 28: invalid authorization specification
 
     /**

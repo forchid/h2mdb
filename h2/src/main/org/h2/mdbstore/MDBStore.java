@@ -481,7 +481,7 @@ public class MDBStore implements AutoCloseable {
         Txn<B> parent = (Txn<B>)currentTxn();
         Txn<B> child;
         if (parent.isReadOnly()) {
-            child = env.txn(parent, TxnFlags.MDB_RDONLY_TXN);
+            throw new Txn.ReadWriteRequiredException();
         } else {
             child = env.txn(parent);
         }
@@ -1027,6 +1027,7 @@ public class MDBStore implements AutoCloseable {
     private void doCloseStore(boolean normalShutdown, int allowedCompactionTime) {
         // Wait all active transactions finished.
         while (!this.txnCounter.compareAndSet(0, Long.MIN_VALUE)) {
+            System.err.println("txCounter remain "+ this.txnCounter.get());
             LockSupport.park(this);
         }
 

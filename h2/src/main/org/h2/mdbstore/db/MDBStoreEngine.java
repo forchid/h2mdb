@@ -30,6 +30,8 @@ import org.h2.util.StringUtils;
 import org.lmdbjava.Dbi;
 import org.lmdbjava.Env;
 import org.lmdbjava.LmdbException;
+import org.lmdbjava.Txn;
+
 import static org.lmdbjava.LmdbNativeException.PageCorruptedException;
 
 import java.io.IOException;
@@ -85,7 +87,7 @@ public class MDBStoreEngine implements StoreEngine {
         boolean failed = true;
         try {
             this.mdbStore = builder.lockTimeout(lockTimeout).open();
-            this.txEngine = new MDBTxEngine(db, this.mdbStore,
+            this.txEngine = new MDBTxEngine(db, this,
                     new MetaType<>(db, null),
                     new ValueDataType(db, null), lockTimeout);
             failed = false;
@@ -94,6 +96,10 @@ public class MDBStoreEngine implements StoreEngine {
         } finally {
             if (failed) closeImmediately();
         }
+    }
+
+    public MDBStore getMdbStore() {
+        return this.mdbStore;
     }
 
     @Override
@@ -306,7 +312,7 @@ public class MDBStoreEngine implements StoreEngine {
      * @param e the illegal state exception
      * @return the database exception
      */
-    DbException convertLmdbException(LmdbException e) {
+    public DbException convertLmdbException(LmdbException e) {
         if (e instanceof Env.AlreadyClosedException || e instanceof MDBStore.NotOpenException) {
             throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, this.fileName);
         } else if (e instanceof Env.VersionMismatchException) {
@@ -317,6 +323,8 @@ public class MDBStoreEngine implements StoreEngine {
             throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
         } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
             throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
+        } else if (e instanceof Txn.ReadWriteRequiredException) {
+            throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, e, e.getMessage());
         } else {
             throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
         }

@@ -303,16 +303,14 @@ public final class MDBLobStorageMap implements LobStorageInterface {
     }
 
     @Override
-    public void removeAllForTable(int tableId) {
+    public void removeAllForTable(SessionLocal session, int tableId) {
         if (this.database.getStore().isClosed()) {
             return;
         }
 
-        MDBTx tx = (MDBTx) this.session.getTransaction();
-        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
-        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
-
+        MDBTx tx = (MDBTx) session.getTransaction();
         if (isTemporaryLob(tableId)) {
+            MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
             final Iterator<Long> iter = tempLobMap.keyIterator(0L);
             try {
                 while (iter.hasNext()) {
@@ -328,6 +326,7 @@ public final class MDBLobStorageMap implements LobStorageInterface {
             // This might not be very efficient, but should only happen
             // on DROP TABLE.
             // To speed it up, we would need yet another map.
+            MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
             for (Entry<Long, BlobMeta> e : lobMap.entrySet()) {
                 BlobMeta value = e.getValue();
                 if (value.tableId == tableId) {
@@ -529,16 +528,4 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         }
     }
 
-    private static final class LobRemovalInfo
-    {
-        final long version;
-        final long lobId;
-        final int mapId;
-
-        LobRemovalInfo(long version, long lobId, int mapId) {
-            this.version = version;
-            this.lobId = lobId;
-            this.mapId = mapId;
-        }
-    }
 }

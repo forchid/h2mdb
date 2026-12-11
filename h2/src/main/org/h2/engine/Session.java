@@ -301,4 +301,6 @@ public abstract class Session implements CastDataProvider, AutoCloseable {
     public void resetThreadLocalSession(Session oldSession) {
     }
 
+    public abstract void setReadOnly(boolean readOnly);
+
 }

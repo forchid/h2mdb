@@ -130,7 +130,7 @@ public final class SysInfoFunction extends Operation0 implements NamedExpression
             result = ValueBigint.get(Utils.getMemoryUsed());
             break;
         case READONLY:
-            result = ValueBoolean.get(session.getDatabase().isReadOnly());
+            result = ValueBoolean.get(session.isReadOnly());
             break;
         case SESSION_ID:
             result = ValueInteger.get(session.getId());

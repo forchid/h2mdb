@@ -562,6 +562,12 @@ public class TcpServerThread implements Runnable {
             transfer.flush();
             break;
         }
+        case SessionRemote.SESSION_SET_READONLY: {
+            boolean readOnly = this.transfer.readBoolean();
+            session.setReadOnly(readOnly);
+            this.transfer.writeInt(SessionRemote.STATUS_OK).flush();
+            break;
+        }
         default:
             trace("Unknown operation: " + operation);
             close();

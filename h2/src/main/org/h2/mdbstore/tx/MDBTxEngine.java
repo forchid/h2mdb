@@ -11,6 +11,7 @@ import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBSession;
 import org.h2.mdbstore.MDBStore;
+import org.h2.mdbstore.db.MDBStoreEngine;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.type.DataType;
@@ -46,10 +47,11 @@ public class MDBTxEngine implements TxEngine {
     private final AtomicInteger state = new AtomicInteger(OPEN);
 
     protected final Database db;
+    final MDBStoreEngine storeEngine;
     /**
      * The store.
      */
-    final MDBStore store;
+    final MDBStore mdbStore;
     final MetaType<?> metaDataType;
 
     private final DataType<?> dataType;
@@ -91,31 +93,36 @@ public class MDBTxEngine implements TxEngine {
      * Create a new transaction engine.
      *
      * @param db the database
-     * @param store the store
+     * @param store the store engine
      */
-    public MDBTxEngine(Database db, MDBStore store) {
+    public MDBTxEngine(Database db, MDBStoreEngine store) {
         this(db, store, new ObjectDataType());
     }
 
-    public MDBTxEngine(Database db, MDBStore store, DataType<?> dataType) {
+    public MDBTxEngine(Database db, MDBStoreEngine store, DataType<?> dataType) {
         this(db, store, new MetaType<>(null, null), dataType, 0);
     }
 
     /**
      * Create a new transaction engine.
      * @param db the database
-     * @param store the store
+     * @param store the store engine
      * @param metaDataType the data type for type registry map values
      * @param dataType default data type for map keys and values
      * @param timeoutMillis lock acquisition timeout in milliseconds, 0 means no wait
      */
-    public MDBTxEngine(Database db, MDBStore store, MetaType<?> metaDataType, DataType<?> dataType,
+    public MDBTxEngine(Database db, MDBStoreEngine store, MetaType<?> metaDataType, DataType<?> dataType,
                        int timeoutMillis) {
         this.db = db;
-        this.store = store;
+        this.storeEngine = store;
+        this.mdbStore = store.getMdbStore();
         this.metaDataType = metaDataType;
         this.dataType = dataType;
         this.timeoutMillis = timeoutMillis;
+    }
+
+    DbException convertLmdbException(LmdbException e) {
+        return this.storeEngine.convertLmdbException(e);
     }
 
     MDBMap<String, DataType<?>> openTypeRegistry(MDBSession session) {
@@ -123,7 +130,7 @@ public class MDBTxEngine implements TxEngine {
                 .keyType(StringDataType.INSTANCE)
                 .valueType(this.metaDataType);
         return session == null?
-                this.store.openMap(TYPE_REGISTRY_NAME, builder):
+                this.mdbStore.openMap(TYPE_REGISTRY_NAME, builder):
                 session.openMap(TYPE_REGISTRY_NAME, builder);
     }
 
@@ -134,17 +141,17 @@ public class MDBTxEngine implements TxEngine {
 
     @Override
     public boolean hasMap(String name) {
-        return this.store.hasMap(name);
+        return this.mdbStore.hasMap(name);
     }
 
     @Override
     public <K, V> MDBMap<K, V> openMap(String name, DataType<K> keyType, DataType<V> valueType) {
         MDBMap<String, DataType<?>>  typeRegistry = openTypeRegistry(null);
-        return this.store.openMap(name, createTxMapBuilder(typeRegistry, keyType, valueType));
+        return this.mdbStore.openMap(name, createTxMapBuilder(typeRegistry, keyType, valueType));
     }
 
     public <M extends MDBMap<K, V>, K, V> M openMap(String name, MDBMap.MapBuilder<M, K, V> builder) {
-        return this.store.openMap(name, builder);
+        return this.mdbStore.openMap(name, builder);
     }
 
     <K, V> TxMapBuilder<K, V> createTxMapBuilder(MDBMap<String, DataType<?>> typeRegistry,
@@ -203,7 +210,7 @@ public class MDBTxEngine implements TxEngine {
          boolean failed = true;
          try {
              assert !this.committingTransactions.get().get(transactionId);
-             MDBSession mdbSession = this.store.openSession(ownerId, readOnly, timeoutMillis);
+             MDBSession mdbSession = this.mdbStore.openSession(ownerId, readOnly, timeoutMillis);
              MDBTx tx = new MDBTx(this, transactionId, sequenceNo, Tx.STATUS_OPEN,
                      timeoutMillis, isolationLevel, listener, mdbSession);
 
@@ -240,32 +247,10 @@ public class MDBTxEngine implements TxEngine {
         int storeState;
         while ((storeState = this.state.get()) <= READY) {
             if (this.state.compareAndSet(storeState, CLOSING)) {
-                this.store.commit();
+                this.mdbStore.commit();
                 this.state.set(CLOSED);
             }
         }
-    }
-
-    /**
-     * Commit a transaction.
-     * @param t transaction to commit
-     */
-    void commit(MDBTx t) {
-        if (this.store.isClosed()) {
-            return;
-        }
-
-        t.mdbSession.commit();
-        t.notifyAllWaitingTransactions();
-    }
-
-    /**
-     * Rollback a transaction.
-     * @param t transaction to rollback
-     */
-    void rollback(MDBTx t) {
-        t.mdbSession.rollback();
-        t.notifyAllWaitingTransactions();
     }
 
     /**
@@ -276,7 +261,7 @@ public class MDBTxEngine implements TxEngine {
     void endTransaction(MDBTx t) {
         int txId = t.transactionId;
         assert !this.committingTransactions.get().get(txId);
-        t.closeIt();
+        t.doClose();
         releaseTransactionSlot(txId);
     }
 
@@ -292,12 +277,12 @@ public class MDBTxEngine implements TxEngine {
     }
 
     long setSavepoint() {
-        return this.store.setSavepoint();
+        return this.mdbStore.setSavepoint();
     }
 
     void rollbackToSavepoint(long savepointId) {
         try {
-            this.store.rollbackToSavepoint(savepointId);
+            this.mdbStore.rollbackToSavepoint(savepointId);
         } catch (MDBStore.SavepointInvalidException e) {
             String s = "savepoint#"+ e.getSavepointId();
             throw DbException.get(ErrorCode.SAVEPOINT_IS_INVALID_1, s);
@@ -305,19 +290,19 @@ public class MDBTxEngine implements TxEngine {
     }
 
     boolean hasChanges() {
-        return this.store.isDirty();
+        return this.mdbStore.isDirty();
     }
 
     <K, V> void removeMap(MDBMap<K, V> map) {
-        this.store.removeMap(map);
+        this.mdbStore.removeMap(map);
     }
 
     void removeMap(String name) {
-        this.store.removeMap(name);
+        this.mdbStore.removeMap(name);
     }
 
     public Set<String> getMapNames() {
-        return this.store.getMapNames();
+        return this.mdbStore.getMapNames();
     }
 
     static final class TxMapBuilder<K,V> extends MDBMap.Builder<K,V> {
