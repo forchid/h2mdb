@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import org.h2.api.DatabaseEventListener;
 import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
@@ -124,7 +123,6 @@ public class MVTable extends StoreTable {
 
     private final MVPrimaryIndex primaryIndex;
     private final List<Index> indexes;
-    private final AtomicLong lastModificationId = new AtomicLong();
 
     /**
      * The queue of sessions waiting to lock the table. It is a FIFO queue to
@@ -585,11 +583,6 @@ public class MVTable extends StoreTable {
     }
 
     @Override
-    public long getMaxDataModificationId() {
-        return lastModificationId.get();
-    }
-
-    @Override
     public void removeChildrenAndResources(SessionLocal session) {
         if (containsLargeObject) {
             // unfortunately, the data is gone on rollback
@@ -659,21 +652,6 @@ public class MVTable extends StoreTable {
     private void syncLastModificationIdWithDatabase() {
         long nextModificationDataId = database.getNextModificationDataId();
         setModificationDataId(nextModificationDataId);
-    }
-
-    // Field lastModificationId can not be just a volatile, because window of opportunity
-    // between reading database's modification id and storing this value in the field
-    // could be exploited by another thread.
-    // Second thread may do the same with possibly bigger (already advanced)
-    // modification id, and when first thread finally updates the field, it will
-    // result in lastModificationId jumping back.
-    // This is, of course, unacceptable.
-    public void setModificationDataId(long nextModificationDataId) {
-        long currentId;
-        do {
-            currentId = lastModificationId.get();
-        } while (nextModificationDataId > currentId &&
-                !lastModificationId.compareAndSet(currentId, nextModificationDataId));
     }
 
     /**

@@ -729,14 +729,15 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             }
         }
     }
+
     private void markUsedTablesAsUpdated() {
         // TODO should not rely on locking
-        if (!updates.isEmpty()) {
-            long nextModificationDataId = database.getNextModificationDataId();
-            Table[] array = updates.toArray(new Table[0]);
+        if (!this.updates.isEmpty()) {
+            long nextModificationDataId = this.database.getNextModificationDataId();
+            Table[] array = this.updates.toArray(new Table[0]);
             for (Table t : array) {
-                if (t instanceof MVTable) {
-                    ((MVTable) t).setModificationDataId(nextModificationDataId);
+                if (t instanceof StoreTable) {
+                    ((StoreTable) t).setModificationDataId(nextModificationDataId);
                 }
             }
         }

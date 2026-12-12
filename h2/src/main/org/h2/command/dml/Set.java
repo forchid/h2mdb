@@ -61,7 +61,7 @@ public class Set extends Prepared {
         case SetTypes.CLUSTER:
         case SetTypes.VARIABLE:
         case SetTypes.QUERY_TIMEOUT:
-        case SetTypes.LOCK_TIMEOUT:
+        case SetTypes.DEFAULT_LOCK_TIMEOUT:
         case SetTypes.TRACE_LEVEL_SYSTEM_OUT:
         case SetTypes.TRACE_LEVEL_FILE:
         case SetTypes.THROTTLE:

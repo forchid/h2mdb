@@ -319,6 +319,12 @@ public class ErrorCode {
     // 25: invalid transaction state
 
     /**
+     * The error with code <code>25000</code> is thrown when
+     * the transaction state is invalid.
+     */
+    public static final int INVALID_TRANSACTION_STATE = 25000;
+
+    /**
      * The error with code <code>25006</code> is thrown when
      * try to write any in a readOnly transaction.
      */

@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A lock-free table stored in a MDBStore.
@@ -54,7 +53,6 @@ public class MDBTable extends StoreTable {
 
     private final MDBPrimaryIndex primaryIndex;
     private final List<Index> indexes;
-    private final AtomicLong lastModificationId = new AtomicLong();
 
     /**
      * Whether the table contains a CLOB or BLOB.
@@ -292,11 +290,6 @@ public class MDBTable extends StoreTable {
     }
 
     @Override
-    public long getMaxDataModificationId() {
-        return this.lastModificationId.get();
-    }
-
-    @Override
     public boolean isDeterministic() {
         return true;
     }
@@ -338,8 +331,8 @@ public class MDBTable extends StoreTable {
         }
         MDBTx tx = (MDBTx) session.getTransaction();
         if (tx.isReadOnly()) {
-            String m = "Try to lock a table exclusively in readonly transaction";
-            throw DbException.getUnsupportedException(m);
+            String m = "try to lock a table exclusively";
+            throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, m);
         }
         tx.openMap(getMapName());
         this.lockExclusiveSession = session;
@@ -423,21 +416,6 @@ public class MDBTable extends StoreTable {
     private void syncLastModificationIdWithDatabase() {
         long nextModificationDataId = super.database.getNextModificationDataId();
         setModificationDataId(nextModificationDataId);
-    }
-
-    // Field lastModificationId can not be just a volatile, because window of opportunity
-    // between reading database's modification id and storing this value in the field
-    // could be exploited by another thread.
-    // Second thread may do the same with possibly bigger (already advanced)
-    // modification id, and when first thread finally updates the field, it will
-    // result in lastModificationId jumping back.
-    // This is, of course, unacceptable.
-    public void setModificationDataId(long nextModificationDataId) {
-        long currentId;
-        do {
-            currentId = this.lastModificationId.get();
-        } while (nextModificationDataId > currentId &&
-                !this.lastModificationId.compareAndSet(currentId, nextModificationDataId));
     }
 
     private void analyzeIfRequired(SessionLocal session) {
@@ -623,7 +601,7 @@ public class MDBTable extends StoreTable {
         list.sort(index::compareRows);
     }
 
-    DbException convertException(LmdbException e) {
+    public DbException convertException(LmdbException e) {
         return this.store.convertLmdbException(e);
     }
 

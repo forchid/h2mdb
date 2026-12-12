@@ -296,8 +296,8 @@ public abstract class Command implements CommandInterface {
         boolean callStop = true;
         Database database = getDatabase();
         commitIfNonTransactional();
-        SessionLocal.Savepoint rollback = session.setSavepoint();
-        session.startStatementWithinTransaction(this);
+        SessionLocal.Savepoint rollback = trySetSavepoint();
+        this.session.startStatementWithinTransaction(this);
         DbException ex = null;
         Session oldSession = session.setThreadLocalSession();
         try {
@@ -354,6 +354,32 @@ public abstract class Command implements CommandInterface {
                     ex.addSuppressed(nested);
                 }
             }
+        }
+    }
+
+    /**
+     * Note that using savepoint isn't necessary for non-transactional commands.
+     * So setting savepoint as `null` for these commands, and some transaction
+     * commands such as `begin`, `commit` and `rollback` don't need savepoint.
+     *
+     * @return a savepoint instance, or null if a savepoint not necessary
+     */
+    private SessionLocal.Savepoint trySetSavepoint() {
+        if (isTransactional()) {
+            switch (getCommandType()) {
+                case CommandInterface.SET_AUTOCOMMIT_TRUE:
+                case CommandInterface.SET_AUTOCOMMIT_FALSE:
+                case CommandInterface.BEGIN:
+                case CommandInterface.COMMIT:
+                case CommandInterface.ROLLBACK:
+                case CommandInterface.COMMIT_TRANSACTION:
+                case CommandInterface.ROLLBACK_TRANSACTION:
+                    return null;
+                default:
+                    return this.session.setSavepoint();
+            }
+        } else {
+            return null;
         }
     }
 

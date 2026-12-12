@@ -4,6 +4,8 @@ import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBSession;
 import static org.h2.mdbstore.tx.MDBTxEngine.*;
+
+import org.h2.message.DbException;
 import org.h2.mvstore.type.DataType;
 import org.h2.storage.StoreMap;
 import org.h2.storage.tx.RollbackListener;
@@ -107,6 +109,10 @@ public class MDBTx implements Tx {
         setTimeoutMillis(timeoutMillis);
     }
 
+    public DbException convertLmdbException(LmdbException e) {
+        return this.txEngine.convertLmdbException(e);
+    }
+
     @Override
     public boolean isReadOnly() {
         return this.mdbSession.isReadOnly();
@@ -151,13 +157,17 @@ public class MDBTx implements Tx {
         try {
             return this.mdbSession.setSavepoint();
         } catch (LmdbException e) {
-            throw this.txEngine.convertLmdbException(e);
+            throw convertLmdbException(e);
         }
     }
 
     @Override
     public void rollbackToSavepoint(long savepointId) {
-        this.mdbSession.rollbackToSavepoint(savepointId);
+        try {
+            this.mdbSession.rollbackToSavepoint(savepointId);
+        } catch (LmdbException e) {
+            throw convertLmdbException(e);
+        }
     }
 
     @Override

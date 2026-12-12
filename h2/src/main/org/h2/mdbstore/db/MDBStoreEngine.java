@@ -313,18 +313,18 @@ public class MDBStoreEngine implements StoreEngine {
      * @return the database exception
      */
     public DbException convertLmdbException(LmdbException e) {
-        if (e instanceof Env.AlreadyClosedException || e instanceof MDBStore.NotOpenException) {
+        if (e instanceof MDBStore.LockTimeoutException) {
+            throw DbException.get(ErrorCode.LOCK_TIMEOUT_1, e, e.getMessage());
+        } else if (e instanceof MDBStore.FileLockedException) {
+            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
+        } if (e instanceof MDBStore.NotOpenException || e instanceof Env.AlreadyClosedException) {
             throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, this.fileName);
+        } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
+            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
         } else if (e instanceof Env.VersionMismatchException) {
             throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, this.fileName);
         } else if (e instanceof Env.FileInvalidException || e instanceof PageCorruptedException) {
             throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, this.fileName);
-        } else if (e instanceof MDBStore.FileLockedException) {
-            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
-        } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
-            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
-        } else if (e instanceof Txn.ReadWriteRequiredException) {
-            throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, e, e.getMessage());
         } else {
             throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
         }

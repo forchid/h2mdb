@@ -1443,7 +1443,7 @@ public class MDBStore implements AutoCloseable {
         private final long savepointId;
 
         SavepointInvalidException(long savepointId) {
-            super("Invalid savepoint "+ savepointId);
+            super("Invalid MDBStore savepoint "+ savepointId);
             this.savepointId = savepointId;
         }
 

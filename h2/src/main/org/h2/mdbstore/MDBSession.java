@@ -81,7 +81,7 @@ public class MDBSession implements AutoCloseable {
     }
 
     public boolean hasChanges() {
-        return execute(this.store::isDirty);
+        return execute(this.store::isDirty, false);
     }
 
     /**
@@ -236,6 +236,10 @@ public class MDBSession implements AutoCloseable {
     }
 
     <R> R execute(Supplier<R> supplier) {
+        return execute(supplier, !this.readOnly);
+    }
+
+    <R> R execute(Supplier<R> supplier, boolean xlock) {
         if (isWriterSelf()) {
             return supplier.get();
         }
@@ -245,17 +249,17 @@ public class MDBSession implements AutoCloseable {
         try {
             checkNotClosed();
             boolean failed = true;
-            boolean isNew = tryAcquireResources();
+            boolean isNew = tryAcquireResources(xlock);
             try {
                 CompletableFuture<Void> f = runAsync(
                         () -> {
                             try {
-                                prepare();
+                                prepare(xlock);
                                 res.result = supplier.get();
                             } catch (OutOfMemoryError oom) {
                                 handleOom(oom);
                             } finally {
-                                res.shouldRel = cleanup();
+                                res.shouldRel = cleanup(xlock);
                             }
                         },
                         this.executor);
@@ -288,6 +292,10 @@ public class MDBSession implements AutoCloseable {
     }
 
     private void execute(Runnable r, boolean isTxOp) {
+        execute(r, isTxOp, !this.readOnly);
+    }
+
+    private void execute(Runnable r, boolean isTxOp, boolean xlock) {
         if (isWriterSelf()) {
             r.run();
             return;
@@ -301,18 +309,18 @@ public class MDBSession implements AutoCloseable {
 
             checkNotClosed();
             boolean failed = true;
-            boolean isNew = tryAcquireResources();
+            boolean isNew = tryAcquireResources(xlock);
             try {
                 CompletableFuture<Boolean> f = supplyAsync(
                         () -> {
                             boolean shouldRel;
                             try {
-                                prepare();
+                                prepare(xlock);
                                 r.run();
                             } catch (OutOfMemoryError oom) {
                                 handleOom(oom);
                             } finally {
-                                shouldRel = cleanup();
+                                shouldRel = cleanup(xlock);
                             }
                             return shouldRel;
                         },
@@ -344,9 +352,9 @@ public class MDBSession implements AutoCloseable {
         return this.store.writeSem.isWriter();
     }
 
-    private boolean tryAcquireResources() {
+    private boolean tryAcquireResources(boolean xlock) {
         boolean isNew = false;
-        if (!this.readOnly) {
+        if (xlock) {
             isNew = this.store.writeSem.acquire(this, this.lockTimeout);
         }
         return isNew;
@@ -358,7 +366,7 @@ public class MDBSession implements AutoCloseable {
         }
     }
 
-    private void prepare() {
+    private void prepare(boolean xlock) {
         if (this.readOnly) {
             MDBStore.LocalTxn localTxn = this.txnState;
             if (localTxn == null) this.store.begin(true);
@@ -367,7 +375,7 @@ public class MDBSession implements AutoCloseable {
             // Note that the writer txn must be bound to a thread, so here
             // is different with the reader txn.
             MDBStore.LocalTxn localTxn = this.store.localTxn.get();
-            if (localTxn == null) {
+            if (localTxn == null && xlock) {
                 this.store.writeSem.setWriter(this, Thread.currentThread());
                 this.store.begin(false);
             }
@@ -379,14 +387,14 @@ public class MDBSession implements AutoCloseable {
         throw oom;
     }
 
-    private boolean cleanup() {
+    private boolean cleanup(boolean xlock) {
         MDBStore.LocalTxn txnState = this.store.localTxn.get();
         if (this.readOnly) {
             if (txnState != null) this.store.localTxn.remove();
             this.txnState = txnState;
             return false;
         } else {
-            return txnState == null;
+            return xlock && txnState == null;
         }
     }
 

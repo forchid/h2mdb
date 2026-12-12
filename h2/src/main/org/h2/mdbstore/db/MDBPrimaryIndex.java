@@ -343,7 +343,8 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
             return 10 * getCostRangeIndex(masks, map.sizeAsLongMax()/* to optimize! */,
                     filters, filter, sortOrder, true, allColumnsSet, isSelectCommand);
         } catch (LmdbException e) {
-            throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
+            MDBTx tx = (MDBTx) session.getTransaction();
+            throw tx.convertLmdbException(e);
         }
     }
 

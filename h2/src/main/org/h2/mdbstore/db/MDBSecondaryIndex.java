@@ -245,7 +245,8 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
             return 10 * getCostRangeIndex(masks, map.sizeAsLongMax(),
                     filters, filter, sortOrder, false, allColumnsSet, isSelectCommand);
         } catch (LmdbException e) {
-            throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
+            MDBTx tx = (MDBTx) session.getTransaction();
+            throw tx.convertLmdbException(e);
         }
     }
 

@@ -23,6 +23,7 @@ import org.h2.storage.tx.Tx;
 import org.h2.storage.tx.TxEngine;
 import org.h2.storage.tx.VersionedBitSet;
 import org.lmdbjava.LmdbException;
+import org.lmdbjava.Txn;
 
 import java.util.Map;
 import java.util.Objects;
@@ -121,8 +122,14 @@ public class MDBTxEngine implements TxEngine {
         this.timeoutMillis = timeoutMillis;
     }
 
-    DbException convertLmdbException(LmdbException e) {
-        return this.storeEngine.convertLmdbException(e);
+    public DbException convertLmdbException(LmdbException e) {
+        if (e instanceof Txn.ReadWriteRequiredException) {
+            throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, e, e.getMessage());
+        } else if (e instanceof MDBStore.SavepointInvalidException) {
+            throw DbException.get(ErrorCode.INVALID_TRANSACTION_STATE, e, e.getMessage());
+        } else {
+            return this.storeEngine.convertLmdbException(e);
+        }
     }
 
     MDBMap<String, DataType<?>> openTypeRegistry(MDBSession session) {
