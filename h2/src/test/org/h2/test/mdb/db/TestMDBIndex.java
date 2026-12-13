@@ -57,8 +57,8 @@ public class TestMDBIndex extends TestDbBase {
         }
         testNonUniqueHashIndex();
         testRenamePrimaryKey();
-        testRandomized();/*
-        testDescIndex();
+        testRandomized();
+        testDescIndex();/*
         testHashIndex();
         testCompoundIndex_4161();
 
@@ -480,33 +480,38 @@ public class TestMDBIndex extends TestDbBase {
         }
         ResultSet rs;
         reconnect();
-        stat.execute("CREATE TABLE TEST(ID INT)");
-        stat.execute("CREATE INDEX IDX_ND ON TEST(ID DESC)");
-        rs = conn.getMetaData().getIndexInfo(null, null, "TEST", false, false);
-        rs.next();
-        assertEquals("D", rs.getString("ASC_OR_DESC"));
-        stat.execute("INSERT INTO TEST SELECT X FROM SYSTEM_RANGE(1, 30)");
-        rs = stat.executeQuery(
-                "SELECT COUNT(*) FROM TEST WHERE ID BETWEEN 10 AND 20");
-        rs.next();
-        assertEquals(11, rs.getInt(1));
-        reconnect();
-        rs = conn.getMetaData().getIndexInfo(null, null, "TEST", false, false);
-        rs.next();
-        assertEquals("D", rs.getString("ASC_OR_DESC"));
-        rs = stat.executeQuery(
-                "SELECT COUNT(*) FROM TEST WHERE ID BETWEEN 10 AND 20");
-        rs.next();
-        assertEquals(11, rs.getInt(1));
-        stat.execute("DROP TABLE TEST");
+        try {
+            stat.execute("CREATE TABLE TEST(ID INT)");
+            stat.execute("CREATE INDEX IDX_ND ON TEST(ID DESC)");
+            rs = conn.getMetaData().getIndexInfo(null, null, "TEST", false, false);
+            rs.next();
+            assertEquals("D", rs.getString("ASC_OR_DESC"));
+            stat.execute("INSERT INTO TEST SELECT X FROM SYSTEM_RANGE(1, 30)");
+            rs = stat.executeQuery(
+                    "SELECT COUNT(*) FROM TEST WHERE ID BETWEEN 10 AND 20");
+            rs.next();
+            assertEquals(11, rs.getInt(1));
+            reconnect();
+            rs = conn.getMetaData().getIndexInfo(null, null, "TEST", false, false);
+            rs.next();
+            assertEquals("D", rs.getString("ASC_OR_DESC"));
+            rs = stat.executeQuery(
+                    "SELECT COUNT(*) FROM TEST WHERE ID BETWEEN 10 AND 20");
+            rs.next();
+            assertEquals(11, rs.getInt(1));
+            stat.execute("DROP TABLE TEST");
 
-        stat.execute("create table test(x int, y int)");
-        stat.execute("insert into test values(1, 1), (1, 2)");
-        stat.execute("create index test_x_y on test (x desc, y desc)");
-        rs = stat.executeQuery("select * from test where x=1 and y<2");
-        assertTrue(rs.next());
-
-        conn.close();
+            stat.execute("create table test(x int, y int)");
+            stat.execute("insert into test values(1, 1), (1, 2)");
+            stat.execute("create index test_x_y on test (x desc, y desc)");
+            rs = stat.executeQuery("select * from test where x=1 and y<2");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals(1, rs.getInt(2));
+            assertFalse(rs.next());
+        } finally {
+            disconnect();
+        }
     }
 
     private String getRandomString(int len) {

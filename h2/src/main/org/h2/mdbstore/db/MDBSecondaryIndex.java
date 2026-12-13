@@ -18,10 +18,7 @@ import org.h2.message.DbException;
 import org.h2.mvstore.db.NullValueDataType;
 import org.h2.mvstore.db.RowDataType;
 import org.h2.mvstore.type.DataType;
-import org.h2.result.Row;
-import org.h2.result.RowFactory;
-import org.h2.result.SearchRow;
-import org.h2.result.SortOrder;
+import org.h2.result.*;
 import org.h2.table.IndexColumn;
 import org.h2.table.TableFilter;
 import org.h2.value.Value;
@@ -179,6 +176,12 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         if (minMax != null) {
             row.setKey(minMax ? Long.MAX_VALUE : Long.MIN_VALUE);
         }
+        if (row instanceof DefaultRow) {
+            for (int i = row.getColumnCount() - 1; i >= 0; i--) {
+                Value v = row.getValue(i);
+                if (v == null) row.setValue(i, ValueNull.INSTANCE);
+            }
+        }
         return row;
     }
 
@@ -209,8 +212,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         return find(session, first, false, last, reverse);
     }
 
-    private Cursor find(SessionLocal session, SearchRow first, boolean bigger,
-                        SearchRow last, boolean reverse) {
+    private Cursor find(SessionLocal session, SearchRow first, boolean bigger, SearchRow last, boolean reverse) {
         SearchRow min = convertToKey(first, bigger ^ reverse);
         SearchRow max = convertToKey(last, !reverse);
         MDBKeyCursor<SearchRow> cursor = getMap(session).keyIterator(min, max, reverse);

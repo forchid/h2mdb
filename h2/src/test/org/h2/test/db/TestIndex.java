@@ -483,6 +483,9 @@ public class TestIndex extends TestDb {
         stat.execute("create index test_x_y on test (x desc, y desc)");
         rs = stat.executeQuery("select * from test where x=1 and y<2");
         assertTrue(rs.next());
+        assertEquals(1, rs.getInt(1));
+        assertEquals(1, rs.getInt(2));
+        assertFalse(rs.next());
 
         conn.close();
     }

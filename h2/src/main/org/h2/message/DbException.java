@@ -525,6 +525,8 @@ public class DbException extends RuntimeException {
         }
         // Check error code
         switch (errorCode){
+        case INVALID_TRANSACTION_STATE:
+        case WRITE_READ_ONLY_TRANSACTION:
         case GENERAL_ERROR_1:
         case UNKNOWN_DATA_TYPE_1:
         case METHOD_NOT_ALLOWED_FOR_QUERY:
