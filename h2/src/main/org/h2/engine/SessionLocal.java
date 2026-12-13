@@ -887,7 +887,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     /**
      * Create a savepoint to allow rolling back to this state.
      *
-     * @return the savepoint
+     * @return the savepoint (not null)
      */
     public Savepoint setSavepoint() {
         Savepoint sp = new Savepoint();
@@ -1003,11 +1003,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         locks.remove(t);
     }
 
-
     private void unlockAll() {
         if (!locks.isEmpty()) {
-            Table[] array = locks.toArray(new Table[0]);
-            for (Table t : array) {
+            for (Table t : locks) {
                 if (t != null) {
                     t.unlock(this);
                 }
@@ -1513,24 +1511,24 @@ public final class SessionLocal extends Session implements RollbackListener, Com
          * duplicates due to concurrent remove().
          */
         switch (array.length) {
-        case 1: {
-            Object table = array[0];
-            if (table != null) {
-                return Collections.singleton((Table) table);
-            }
-        }
-        //$FALL-THROUGH$
-        case 0:
-            return Collections.emptySet();
-        default: {
-            HashSet<Table> set = new HashSet<>();
-            for (Object table : array) {
+            case 1: {
+                Object table = array[0];
                 if (table != null) {
-                    set.add((Table) table);
+                    return Collections.singleton((Table) table);
                 }
             }
-            return set;
-        }
+            //$FALL-THROUGH$
+            case 0:
+                return Collections.emptySet();
+            default: {
+                HashSet<Table> set = new HashSet<>();
+                for (Object table : array) {
+                    if (table != null) {
+                        set.add((Table) table);
+                    }
+                }
+                return set;
+            }
         }
     }
 

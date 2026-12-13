@@ -149,49 +149,51 @@ public class TestTriggersConstraints extends TestDb implements Trigger {
     }
 
     private void testTriggerDeadlock() throws Exception {
-        final CountDownLatch latch = new CountDownLatch(2);
-        try (Connection conn = getConnection("trigger")) {
-            Statement stat = conn.createStatement();
-            stat.execute("create table test(id int) as select 1");
-            stat.execute("create table test2(id int) as select 1");
-            stat.execute("create trigger test_u before update on test2 " +
-                    "for each row call \"" + DeleteTrigger.class.getName() + "\"");
-            conn.setAutoCommit(false);
-            stat.execute("update test set id = 2");
-            Task task = new Task() {
-                @Override
-                public void call() throws Exception {
-                    try (Connection conn2 = getConnection("trigger")) {
-                        conn2.setAutoCommit(false);
-                        try (Statement stat2 = conn2.createStatement()) {
-                            latch.countDown();
-                            latch.await();
-                            stat2.execute("update test2 set id = 4");
+        for (int i = 0; i < 50; i++) {
+            final CountDownLatch latch = new CountDownLatch(2);
+            try (Connection conn = getConnection("trigger")) {
+                Statement stat = conn.createStatement();
+                stat.execute("create table test(id int) as select 1");
+                stat.execute("create table test2(id int) as select 1");
+                stat.execute("create trigger test_u before update on test2 " +
+                        "for each row call \"" + DeleteTrigger.class.getName() + "\"");
+                conn.setAutoCommit(false);
+                stat.execute("update test set id = 2");
+                Task task = new Task() {
+                    @Override
+                    public void call() throws Exception {
+                        try (Connection conn2 = getConnection("trigger")) {
+                            conn2.setAutoCommit(false);
+                            try (Statement stat2 = conn2.createStatement()) {
+                                latch.countDown();
+                                latch.await();
+                                stat2.execute("update test2 set id = 4");
+                            }
+                            conn2.rollback();
+                        } catch (SQLException e) {
+                            int errorCode = e.getErrorCode();
+                            assertTrue(String.valueOf(errorCode),
+                                    ErrorCode.LOCK_TIMEOUT_1 == errorCode ||
+                                            ErrorCode.DEADLOCK_1 == errorCode);
                         }
-                        conn2.rollback();
-                    } catch (SQLException e) {
-                        int errorCode = e.getErrorCode();
-                        assertTrue(String.valueOf(errorCode),
-                                ErrorCode.LOCK_TIMEOUT_1 == errorCode ||
-                                ErrorCode.DEADLOCK_1 == errorCode);
                     }
+                };
+                task.execute();
+                latch.countDown();
+                latch.await();
+                try {
+                    stat.execute("update test2 set id = 3");
+                } catch (SQLException e) {
+                    int errorCode = e.getErrorCode();
+                    assertTrue(String.valueOf(errorCode),
+                            ErrorCode.LOCK_TIMEOUT_1 == errorCode ||
+                                    ErrorCode.DEADLOCK_1 == errorCode);
                 }
-            };
-            task.execute();
-            latch.countDown();
-            latch.await();
-            try {
-                stat.execute("update test2 set id = 3");
-            } catch (SQLException e) {
-                int errorCode = e.getErrorCode();
-                assertTrue(String.valueOf(errorCode),
-                        ErrorCode.LOCK_TIMEOUT_1 == errorCode ||
-                        ErrorCode.DEADLOCK_1 == errorCode);
+                conn.rollback();
+                task.get();
+                stat.execute("drop table test");
+                stat.execute("drop table test2");
             }
-            task.get();
-            conn.rollback();
-            stat.execute("drop table test");
-            stat.execute("drop table test2");
         }
     }
 
@@ -690,7 +692,7 @@ public class TestTriggersConstraints extends TestDb implements Trigger {
         }
 
         rs = stat.executeQuery("SELECT * FROM TEST");
-        rs.next();
+        assertTrue(rs.next());
         assertEquals("Hello-updated", rs.getString(2));
         assertFalse(rs.next());
         stat.execute("UPDATE TEST SET NAME=NAME||'-upd'");

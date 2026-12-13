@@ -296,7 +296,7 @@ public abstract class Command implements CommandInterface {
         boolean callStop = true;
         Database database = getDatabase();
         commitIfNonTransactional();
-        SessionLocal.Savepoint rollback = trySetSavepoint();
+        SessionLocal.Savepoint savepoint = trySetSavepoint();
         this.session.startStatementWithinTransaction(this);
         DbException ex = null;
         Session oldSession = session.setThreadLocalSession();
@@ -332,8 +332,10 @@ public abstract class Command implements CommandInterface {
                 database.checkPowerOff();
                 if (s.getErrorCode() == ErrorCode.DEADLOCK_1) {
                     session.rollback();
-                } else {
-                    session.rollbackTo(rollback);
+                } else if (savepoint != null) {
+                    // Note that here mustn't rollback when no savepoint, otherwise this
+                    // can cause data loss, eg. `after trigger` commit or rollback error.
+                    session.rollbackTo(savepoint);
                 }
             } catch (Throwable nested) {
                 e.addSuppressed(nested);
