@@ -518,6 +518,18 @@ public class ErrorCode {
     // 54: program limit exceeded
 
     /**
+     * The error with code <code>54000</code> is thrown when
+     * program limit exceeded.
+     * Example when using MDBStore engine:
+     * <pre>
+     * CREATE TABLE TEST(ID INT, NAME VARCHAR);
+     * CREATE INDEX IDXNAME ON TEST(NAME);
+     * INSERT INTO TEST VALUES(10, SPACE(506) || 10)
+     * </pre>
+     */
+    public static final int PROGRAM_LIMIT_EXCEEDED = 54000;
+
+    /**
      * The error with code <code>54011</code> is thrown when
      * too many columns were specified in a table, select statement,
      * or row value.

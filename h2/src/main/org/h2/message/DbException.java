@@ -529,6 +529,7 @@ public class DbException extends RuntimeException {
         case WRITE_READ_ONLY_TRANSACTION:
         case GENERAL_ERROR_1:
         case UNKNOWN_DATA_TYPE_1:
+        case PROGRAM_LIMIT_EXCEEDED:
         case METHOD_NOT_ALLOWED_FOR_QUERY:
         case METHOD_ONLY_ALLOWED_FOR_QUERY:
         case SEQUENCE_EXHAUSTED:

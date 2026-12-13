@@ -30,13 +30,13 @@ import org.h2.util.StringUtils;
 import org.lmdbjava.Dbi;
 import org.lmdbjava.Env;
 import org.lmdbjava.LmdbException;
-import org.lmdbjava.Txn;
 
 import static org.lmdbjava.LmdbNativeException.PageCorruptedException;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -220,12 +220,12 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void statisticsStart() {
-        throw new UnsupportedOperationException();
+        // noop
     }
 
     @Override
     public Map<String, Integer> statisticsEnd() {
-        throw new UnsupportedOperationException();
+        return Collections.emptyMap();
     }
 
     @Override
@@ -315,6 +315,8 @@ public class MDBStoreEngine implements StoreEngine {
     public DbException convertLmdbException(LmdbException e) {
         if (e instanceof MDBStore.LockTimeoutException) {
             throw DbException.get(ErrorCode.LOCK_TIMEOUT_1, e, e.getMessage());
+        } else if (e instanceof Dbi.BadValueSizeException) {
+            throw DbException.get(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e, e.getMessage());
         } else if (e instanceof MDBStore.FileLockedException) {
             throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
         } if (e instanceof MDBStore.NotOpenException || e instanceof Env.AlreadyClosedException) {

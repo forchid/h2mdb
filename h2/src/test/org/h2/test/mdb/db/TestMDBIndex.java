@@ -58,7 +58,7 @@ public class TestMDBIndex extends TestDbBase {
         testNonUniqueHashIndex();
         testRenamePrimaryKey();
         testRandomized();
-        testDescIndex();/*
+        testDescIndex();
         testHashIndex();
         testCompoundIndex_4161();
 
@@ -71,9 +71,9 @@ public class TestMDBIndex extends TestDbBase {
         deleteDb("index");
         testWideIndex(147);
         testWideIndex(313);
-        testWideIndex(979);
-        testWideIndex(1200);
-        testWideIndex(2400);
+        // max key size 511 in LMDB.
+        testWideIndex(505);
+        testWideIndex(506);/*
         if (config.big) {
             Random r = new Random();
             for (int j = 0; j < 10; j++) {
@@ -421,44 +421,47 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testHashIndex() throws SQLException {
         reconnect();
-        stat.execute("create table testA(id int primary key, name varchar)");
-        stat.execute("create table testB(id int primary key hash, name varchar)");
-        int len = getSize(300, 3000);
-        stat.execute("insert into testA select x, 'Hello' from " +
-                "system_range(1, " + len + ")");
-        stat.execute("insert into testB select x, 'Hello' from " +
-                "system_range(1, " + len + ")");
-        Random rand = new Random(1);
-        for (int i = 0; i < len; i++) {
-            int x = rand.nextInt(len);
-            String sql = "";
-            switch (rand.nextInt(3)) {
-            case 0:
-                sql = "delete from testA where id = " + x;
-                break;
-            case 1:
-                sql = "update testA set name = " + rand.nextInt(100) + " where id = " + x;
-                break;
-            case 2:
-                sql = "select name from testA where id = " + x;
-                break;
-            default:
+        try {
+            stat.execute("create table testA(id int primary key, name varchar)");
+            stat.execute("create table testB(id int primary key hash, name varchar)");
+            int len = getSize(300, 3000);
+            stat.execute("insert into testA select x, 'Hello' from " +
+                    "system_range(1, " + len + ")");
+            stat.execute("insert into testB select x, 'Hello' from " +
+                    "system_range(1, " + len + ")");
+            Random rand = new Random(1);
+            for (int i = 0; i < len; i++) {
+                int x = rand.nextInt(len);
+                String sql = "";
+                switch (rand.nextInt(3)) {
+                    case 0:
+                        sql = "delete from testA where id = " + x;
+                        break;
+                    case 1:
+                        sql = "update testA set name = " + rand.nextInt(100) + " where id = " + x;
+                        break;
+                    case 2:
+                        sql = "select name from testA where id = " + x;
+                        break;
+                    default:
+                }
+                boolean result = stat.execute(sql);
+                if (result) {
+                    ResultSet rs = stat.getResultSet();
+                    String s1 = rs.next() ? rs.getString(1) : null;
+                    rs = stat.executeQuery(sql.replace('A', 'B'));
+                    String s2 = rs.next() ? rs.getString(1) : null;
+                    assertEquals(s1, s2);
+                } else {
+                    int count1 = stat.getUpdateCount();
+                    int count2 = stat.executeUpdate(sql.replace('A', 'B'));
+                    assertEquals(count1, count2);
+                }
             }
-            boolean result = stat.execute(sql);
-            if (result) {
-                ResultSet rs = stat.getResultSet();
-                String s1 = rs.next() ? rs.getString(1) : null;
-                rs = stat.executeQuery(sql.replace('A', 'B'));
-                String s2 = rs.next() ? rs.getString(1) : null;
-                assertEquals(s1, s2);
-            } else {
-                int count1 = stat.getUpdateCount();
-                int count2 = stat.executeUpdate(sql.replace('A', 'B'));
-                assertEquals(count1, count2);
-            }
+            stat.execute("drop table testA, testB");
+        } finally {
+            disconnect();
         }
-        stat.execute("drop table testA, testB");
-        conn.close();
     }
 
     private void reconnect() throws SQLException {
@@ -524,29 +527,38 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testWideIndex(int length) throws SQLException {
         reconnect();
-        stat.execute("drop all objects");
-        stat.execute("CREATE TABLE TEST(ID INT, NAME VARCHAR)");
-        stat.execute("CREATE INDEX IDXNAME ON TEST(NAME)");
-        for (int i = 0; i < 100; i++) {
-            stat.execute("INSERT INTO TEST VALUES(" + i +
-                    ", SPACE(" + length + ") || " + i + " )");
-        }
-        ResultSet rs = stat.executeQuery("SELECT * FROM TEST ORDER BY NAME");
-        while (rs.next()) {
-            int id = rs.getInt("ID");
-            String name = rs.getString("NAME");
-            assertEquals("" + id, name.trim());
-        }
-        if (!config.memory) {
-            reconnect();
-            rs = stat.executeQuery("SELECT * FROM TEST ORDER BY NAME");
+        try {
+            stat.execute("drop all objects");
+            stat.execute("CREATE TABLE TEST(ID INT, NAME VARCHAR)");
+            stat.execute("CREATE INDEX IDXNAME ON TEST(NAME)");
+            try {
+                for (int i = 0; i < 100; i++) {
+                    stat.execute("INSERT INTO TEST VALUES(" + i +
+                            ", SPACE(" + length + ") || " + i + " )");
+                }
+            } catch (SQLException e) {
+                assertEquals(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e.getErrorCode());
+                return;
+            }
+            ResultSet rs = stat.executeQuery("SELECT * FROM TEST ORDER BY NAME");
             while (rs.next()) {
                 int id = rs.getInt("ID");
                 String name = rs.getString("NAME");
                 assertEquals("" + id, name.trim());
             }
+            if (!config.memory) {
+                reconnect();
+                rs = stat.executeQuery("SELECT * FROM TEST ORDER BY NAME");
+                while (rs.next()) {
+                    int id = rs.getInt("ID");
+                    String name = rs.getString("NAME");
+                    assertEquals("" + id, name.trim());
+                }
+            }
+            stat.execute("drop all objects");
+        } finally {
+            disconnect();
         }
-        stat.execute("drop all objects");
     }
 
     private void testLike() throws SQLException {
@@ -822,25 +834,24 @@ public class TestMDBIndex extends TestDbBase {
     //
     // https://github.com/h2database/h2database/issues/4161
     private void testCompoundIndex_4161() throws SQLException {
-        Connection conn = getConnection("index");
-        stat = conn.createStatement();
-        stat.execute("CREATE TABLE tbl ( c1 INTEGER, c2 INTEGER, c3 INTEGER, c4 INTEGER, c5 INTEGER, c6 INTEGER,"
-                + " c7 INTEGER );");
-        stat.execute("insert into tbl select x, 0, 0, 0, 0, 0, 0 from system_range(1, 1000)");
+        try (Connection conn = getConnection("index")) {
+            stat = conn.createStatement();
+            stat.execute("CREATE TABLE tbl ( c1 INTEGER, c2 INTEGER, c3 INTEGER, c4 INTEGER, c5 INTEGER, c6 INTEGER,"
+                    + " c7 INTEGER );");
+            stat.execute("insert into tbl select x, 0, 0, 0, 0, 0, 0 from system_range(1, 1000)");
 
-        stat.execute("CREATE INDEX idx1 ON tbl ( c1, c2, c3, c4, c5 )");
-        ResultSet rs = stat.executeQuery(
-                "EXPLAIN ANALYZE UPDATE tbl SET c6=6 WHERE c1=1 AND c2=2 AND c3=3 AND c4=4 AND c5=5");
-        assertTrue(rs.next());
-        assertContains(rs.getString(1), "PUBLIC.IDX1: C1 = 1");
+            stat.execute("CREATE INDEX idx1 ON tbl ( c1, c2, c3, c4, c5 )");
+            ResultSet rs = stat.executeQuery(
+                    "EXPLAIN ANALYZE UPDATE tbl SET c6=6 WHERE c1=1 AND c2=2 AND c3=3 AND c4=4 AND c5=5");
+            assertTrue(rs.next());
+            assertContains(rs.getString(1), "PUBLIC.IDX1: C1 = 1");
 
-        stat.execute("CREATE INDEX idx2 ON tbl ( c1, c7 )");
-        rs = stat.executeQuery(
-                "EXPLAIN ANALYZE UPDATE tbl SET c6=6 WHERE c1=1 AND c2=2 AND c3=3 AND c4=4 AND c5=5");
-        assertTrue(rs.next());
-        assertContains(rs.getString(1), "PUBLIC.IDX1: C1 = 1");
-
-        conn.close();
+            stat.execute("CREATE INDEX idx2 ON tbl ( c1, c7 )");
+            rs = stat.executeQuery(
+                    "EXPLAIN ANALYZE UPDATE tbl SET c6=6 WHERE c1=1 AND c2=2 AND c3=3 AND c4=4 AND c5=5");
+            assertTrue(rs.next());
+            assertContains(rs.getString(1), "PUBLIC.IDX1: C1 = 1");
+        }
         deleteDb("index");
     }
 
