@@ -18,6 +18,8 @@ import java.util.Map.Entry;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.MVStore;
 import org.h2.mvstore.MVStoreException;
@@ -178,20 +180,17 @@ public class TestTransactionStore extends TestBase {
     }
 
     private void testConcurrentAdd() {
-        try (MVStore s = MVStore.open(null)) {
-            TransactionStore ts = new TransactionStore(s);
-            ts.init();
+        for (int times = 0; times < 10; times++) {
+            try (MVStore s = MVStore.open(null)) {
+                TransactionStore ts = new TransactionStore(s);
+                ts.init();
 
-            Random r = new Random(1);
+                Random r = new Random(1);
 
-            AtomicInteger key = new AtomicInteger();
-            AtomicInteger failCount = new AtomicInteger();
-
-            Task task = new Task() {
-
-                @Override
-                public void call() {
-                    while (!stop) {
+                AtomicInteger key = new AtomicInteger();
+                AtomicInteger failCount = new AtomicInteger();
+                Consumer<Task> test = t -> {
+                    while (!t.stop) {
                         int k = key.get();
                         Transaction tx = ts.begin();
                         TransactionMap<Integer, Integer> map = tx.openMap("data");
@@ -203,34 +202,51 @@ public class TestTransactionStore extends TestBase {
                         }
                         tx.commit();
                     }
+                };
+
+                List<Task> tasks = new ArrayList<>();
+                for (int j = 0; j < 4; j++) {
+                    Task task = new Task() {
+
+                        @Override
+                        public void call() {
+                            test.accept(this);
+                        }
+
+                    };
+                    tasks.add(task);
+                }
+                for (Task task: tasks) {
+                    task.execute();
                 }
 
-            };
-            task.execute();
-            int count = 100000;
-            for (int i = 0; i < count; i++) {
-                key.set(i);
-                Transaction tx = ts.begin();
-                TransactionMap<Integer, Integer> map = tx.openMap("data");
-                try {
-                    map.put(i, r.nextInt());
-                } catch (MVStoreException e) {
-                    failCount.incrementAndGet();
-                    // ignore and retry
+                int count = 100000;
+                for (int i = 0; i < count; i++) {
+                    key.set(i);
+                    Transaction tx = ts.begin();
+                    TransactionMap<Integer, Integer> map = tx.openMap("data");
+                    try {
+                        map.put(i, r.nextInt());
+                    } catch (MVStoreException e) {
+                        failCount.incrementAndGet();
+                        // ignore and retry
+                    }
+                    tx.commit();
+                    if (failCount.get() > 0 && i > 4000) {
+                        // stop earlier, if possible
+                        count = i;
+                        break;
+                    }
                 }
-                tx.commit();
-                if (failCount.get() > 0 && i > 4000) {
-                    // stop earlier, if possible
-                    count = i;
-                    break;
+                for (Task task: tasks) {
+                    task.get();
                 }
+                // we expect at least 10% the operations were successful
+                assertTrue(failCount + " >= " + (count * 0.9),
+                        failCount.get() < count * 0.9);
+                // we expect at least a few failures
+                assertTrue(times + ": "+ failCount, failCount.get() > 0);
             }
-            task.get();
-            // we expect at least 10% the operations were successful
-            assertTrue(failCount + " >= " + (count * 0.9),
-                    failCount.get() < count * 0.9);
-            // we expect at least a few failures
-            assertTrue(failCount.toString(), failCount.get() > 0);
         }
     }
 
