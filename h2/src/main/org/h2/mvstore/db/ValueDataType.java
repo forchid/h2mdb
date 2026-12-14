@@ -123,6 +123,9 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
     private static final int BINARY = 137;
     private static final int DECFLOAT = 138;
 
+    // Internal for java `null`.
+    private static final int JAVA_NULL = 254;
+
     final DataHandler handler;
     final CastDataProvider provider;
     final CompareMode compareMode;
@@ -272,7 +275,10 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
 
     @Override
     public void write(WriteBuffer buff, Value v) {
-        if (v == ValueNull.INSTANCE) {
+        if (v == null) {
+            buff.put((byte)JAVA_NULL);
+            return;
+        } else if (v == ValueNull.INSTANCE) {
             buff.put((byte) 0);
             return;
         }
@@ -751,6 +757,8 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
             return ValueGeometry.get(readVarBytes(buff));
         case JSON:
             return ValueJson.getInternal(readVarBytes(buff));
+        case JAVA_NULL:
+            return null;
         default:
             if (type >= INT_0_15 && type < INT_0_15 + 16) {
                 int i = type - INT_0_15;

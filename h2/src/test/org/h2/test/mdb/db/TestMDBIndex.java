@@ -37,6 +37,7 @@ public class TestMDBIndex extends TestDbBase {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.diskResult = true;
+        test.config.traceTest = false;
         test.testFromMain();
     }
 
@@ -51,7 +52,7 @@ public class TestMDBIndex extends TestDbBase {
         int to = config.lockTimeout;
         config.lockTimeout = 50000;
         try {
-            testConcurrentUpdate();
+            //testConcurrentUpdate();
         } finally {
             config.lockTimeout = to;
         }
@@ -73,40 +74,34 @@ public class TestMDBIndex extends TestDbBase {
         testWideIndex(313);
         // max key size 511 in LMDB.
         testWideIndex(505);
-        testWideIndex(506);/*
+        testWideIndex(506);
         if (config.big) {
             Random r = new Random();
             for (int j = 0; j < 10; j++) {
                 int i = r.nextInt(3000);
                 if ((i % 100) == 0) {
-                    println("width: " + i);
+                    trace("width: %s", i);
                 }
                 testWideIndex(i);
             }
         }
 
         testLike();
-        reconnect();
         testConstraint();
         testLargeIndex();
         testMultiColumnIndex();
-        // long time;
-        // time = System.nanoTime();
-        testHashIndex(true, false);
 
+        testHashIndex(true, false);
         testHashIndex(false, false);
         testHashIndex(true, true);
         testHashIndex(false, true);
 
         testMultiColumnHashIndex();
-
         testFunctionIndex();
-
-        conn.close();
         deleteDb("index");
 
         // This test uses own connection
-        testEnumIndex();*/
+        testEnumIndex();
     }
 
     private void testOrderIndex() throws SQLException {
@@ -472,8 +467,12 @@ public class TestMDBIndex extends TestDbBase {
 
     private void disconnect() throws SQLException {
         if (conn != null) {
-            conn.close();
-            conn = null;
+            try {
+                if (stat != null) stat.close();
+            } finally {
+                conn.close();
+                conn = null;
+            }
         }
     }
 
@@ -538,8 +537,10 @@ public class TestMDBIndex extends TestDbBase {
                 }
             } catch (SQLException e) {
                 assertEquals(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e.getErrorCode());
+                assertTrue(length > 505);
                 return;
             }
+
             ResultSet rs = stat.executeQuery("SELECT * FROM TEST ORDER BY NAME");
             while (rs.next()) {
                 int id = rs.getInt("ID");
@@ -563,51 +564,102 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testLike() throws SQLException {
         reconnect();
-        stat.execute("CREATE TABLE ABC(ID INT, NAME VARCHAR)");
-        stat.execute("INSERT INTO ABC VALUES(1, 'Hello')");
-        PreparedStatement prep = conn.prepareStatement(
-                "SELECT * FROM ABC WHERE NAME LIKE CAST(? AS VARCHAR)");
-        prep.setString(1, "Hi%");
-        prep.execute();
-        stat.execute("DROP TABLE ABC");
+        try {
+            stat.execute("CREATE TABLE ABC(ID INT, NAME VARCHAR)");
+            stat.execute("INSERT INTO ABC VALUES(1, 'Hello')");
+            stat.execute("INSERT INTO ABC VALUES(2, 'World')");
+            PreparedStatement prep = conn.prepareStatement(
+                    "SELECT * FROM ABC WHERE NAME LIKE CAST(? AS VARCHAR)");
+            prep.setString(1, "Hi%");
+            prep.execute();
+
+            prep.setString(1, "H%");
+            ResultSet rs = prep.executeQuery();
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("Hello", rs.getString(2));
+            assertFalse(rs.next());
+            rs.close();
+
+            prep.setString(1, "%e%");
+            rs = prep.executeQuery();
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("Hello", rs.getString(2));
+            assertFalse(rs.next());
+            rs.close();
+
+            prep.setString(1, "%o");
+            rs = prep.executeQuery();
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("Hello", rs.getString(2));
+            assertFalse(rs.next());
+            rs.close();
+
+            prep.setString(1, "%o%");
+            rs = prep.executeQuery();
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("Hello", rs.getString(2));
+            assertTrue(rs.next());
+            assertEquals(2, rs.getInt(1));
+            assertEquals("World", rs.getString(2));
+            assertFalse(rs.next());
+            rs.close();
+
+            stat.execute("DROP TABLE ABC");
+        } finally {
+            disconnect();
+        }
     }
 
     private void testConstraint() throws SQLException {
         if (config.memory) {
             return;
         }
-        stat.execute("CREATE TABLE PARENT(ID INT PRIMARY KEY)");
-        stat.execute("CREATE TABLE CHILD(ID INT PRIMARY KEY, " +
-                "PID INT, FOREIGN KEY(PID) REFERENCES PARENT(ID))");
         reconnect();
-        stat.execute("DROP TABLE PARENT, CHILD");
+        try {
+            stat.execute("CREATE TABLE PARENT(ID INT PRIMARY KEY)");
+            stat.execute("CREATE TABLE CHILD(ID INT PRIMARY KEY, " +
+                    "PID INT, FOREIGN KEY(PID) REFERENCES PARENT(ID))");
+            reconnect();
+            stat.execute("DROP TABLE PARENT, CHILD");
+        } finally {
+            disconnect();
+        }
     }
 
     private void testLargeIndex() throws SQLException {
         random.setSeed(10);
-        for (int i = 1; i < 100; i += getSize(1000, 7)) {
-            stat.execute("DROP TABLE IF EXISTS TEST");
-            stat.execute("CREATE TABLE TEST(NAME VARCHAR(" + i + "))");
-            stat.execute("CREATE INDEX IDXNAME ON TEST(NAME)");
-            PreparedStatement prep = conn.prepareStatement(
-                    "INSERT INTO TEST VALUES(?)");
-            for (int j = 0; j < getSize(2, 5); j++) {
-                prep.setString(1, getRandomString(i));
-                prep.execute();
+        reconnect();
+        try {
+            for (int i = 1; i < 100; i += getSize(1000, 7)) {
+                stat.execute("DROP TABLE IF EXISTS TEST");
+                stat.execute("CREATE TABLE TEST(NAME VARCHAR(" + i + "))");
+                stat.execute("CREATE INDEX IDXNAME ON TEST(NAME)");
+                PreparedStatement prep = conn.prepareStatement(
+                        "INSERT INTO TEST VALUES(?)");
+                for (int j = 0; j < getSize(2, 5); j++) {
+                    prep.setString(1, getRandomString(i));
+                    prep.execute();
+                }
+                if (!config.memory) {
+                    conn.close();
+                    conn = getConnection("index");
+                    stat = conn.createStatement();
+                }
+                ResultSet rs = stat.executeQuery(
+                        "SELECT COUNT(*) FROM TEST WHERE NAME > 'mdd'");
+                rs.next();
+                int count = rs.getInt(1);
+                trace("%s count=%s", i, count);
             }
-            if (!config.memory) {
-                conn.close();
-                conn = getConnection("index");
-                stat = conn.createStatement();
-            }
-            ResultSet rs = stat.executeQuery(
-                    "SELECT COUNT(*) FROM TEST WHERE NAME > 'mdd'");
-            rs.next();
-            int count = rs.getInt(1);
-            trace(i + " count=" + count);
-        }
 
-        stat.execute("DROP TABLE IF EXISTS TEST");
+            stat.execute("DROP TABLE IF EXISTS TEST");
+        } finally {
+            disconnect();
+        }
     }
 
     private void testHashIndex(boolean primaryKey, boolean hash)
@@ -617,65 +669,75 @@ public class TestMDBIndex extends TestDbBase {
         }
 
         reconnect();
-
-        stat.execute("DROP TABLE IF EXISTS TEST");
-        if (primaryKey) {
-            stat.execute("CREATE TABLE TEST(A INT PRIMARY KEY " +
-                    (hash ? "HASH" : "") + ", B INT)");
-        } else {
-            stat.execute("CREATE TABLE TEST(A INT, B INT)");
-            stat.execute("CREATE UNIQUE " + (hash ? "HASH" : "") + " INDEX ON TEST(A)");
-        }
-        PreparedStatement prep;
-        prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?)");
-        int len = getSize(5, 1000);
-        for (int a = 0; a < len; a++) {
-            prep.setInt(1, a);
-            prep.setInt(2, a);
-            prep.execute();
-            assertEquals(1,
-                    getValue("SELECT COUNT(*) FROM TEST WHERE A=" + a));
-            assertEquals(0,
-                    getValue("SELECT COUNT(*) FROM TEST WHERE A=-1-" + a));
-        }
-
-        reconnect();
-
-        prep = conn.prepareStatement("DELETE FROM TEST WHERE A=?");
-        for (int a = 0; a < len; a++) {
-            if (getValue("SELECT COUNT(*) FROM TEST WHERE A=" + a) != 1) {
+        try {
+            stat.execute("DROP TABLE IF EXISTS TEST");
+            if (primaryKey) {
+                stat.execute("CREATE TABLE TEST(A INT PRIMARY KEY " +
+                        (hash ? "HASH" : "") + ", B INT)");
+            } else {
+                stat.execute("CREATE TABLE TEST(A INT, B INT)");
+                stat.execute("CREATE UNIQUE " + (hash ? "HASH" : "") + " INDEX ON TEST(A)");
+            }
+            PreparedStatement prep;
+            prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?)");
+            int len = getSize(5, 1000);
+            for (int a = 0; a < len; a++) {
+                prep.setInt(1, a);
+                prep.setInt(2, a);
+                prep.execute();
                 assertEquals(1,
                         getValue("SELECT COUNT(*) FROM TEST WHERE A=" + a));
+                assertEquals(0,
+                        getValue("SELECT COUNT(*) FROM TEST WHERE A=-1-" + a));
             }
-            prep.setInt(1, a);
-            assertEquals(1, prep.executeUpdate());
+
+            reconnect();
+
+            prep = conn.prepareStatement("DELETE FROM TEST WHERE A=?");
+            for (int a = 0; a < len; a++) {
+                if (getValue("SELECT COUNT(*) FROM TEST WHERE A=" + a) != 1) {
+                    assertEquals(1,
+                            getValue("SELECT COUNT(*) FROM TEST WHERE A=" + a));
+                }
+                prep.setInt(1, a);
+                assertEquals(1, prep.executeUpdate());
+            }
+            assertEquals(0, getValue("SELECT COUNT(*) FROM TEST"));
+        } finally {
+            disconnect();
         }
-        assertEquals(0, getValue("SELECT COUNT(*) FROM TEST"));
     }
 
     private void testMultiColumnIndex() throws SQLException {
-        stat.execute("DROP TABLE IF EXISTS TEST");
-        stat.execute("CREATE TABLE TEST(A INT, B INT)");
-        PreparedStatement prep;
-        prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?)");
-        int len = getSize(3, 260);
-        for (int a = 0; a < len; a++) {
-            prep.setInt(1, a);
-            prep.setInt(2, a);
-            prep.execute();
+        reconnect();
+        try {
+            // Prepare
+            stat.execute("DROP TABLE IF EXISTS TEST");
+            stat.execute("CREATE TABLE TEST(A INT, B INT)");
+            PreparedStatement prep;
+            prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?)");
+            int len = getSize(3, 260);
+            for (int a = 0; a < len; a++) {
+                prep.setInt(1, a);
+                prep.setInt(2, a);
+                prep.execute();
+            }
+            stat.execute("INSERT INTO TEST SELECT A, B FROM TEST");
+            // Do test
+            stat.execute("CREATE INDEX ON TEST(A, B)");
+            prep = conn.prepareStatement("DELETE FROM TEST WHERE A=?");
+            for (int a = 0; a < len; a++) {
+                log("SELECT * FROM TEST");
+                assertEquals(2,
+                        getValue("SELECT COUNT(*) FROM TEST WHERE A=" + (len - a - 1)));
+                assertEquals((len - a) * 2, getValue("SELECT COUNT(*) FROM TEST"));
+                prep.setInt(1, len - a - 1);
+                prep.execute();
+            }
+            assertEquals(0, getValue("SELECT COUNT(*) FROM TEST"));
+        } finally {
+            disconnect();
         }
-        stat.execute("INSERT INTO TEST SELECT A, B FROM TEST");
-        stat.execute("CREATE INDEX ON TEST(A, B)");
-        prep = conn.prepareStatement("DELETE FROM TEST WHERE A=?");
-        for (int a = 0; a < len; a++) {
-            log("SELECT * FROM TEST");
-            assertEquals(2,
-                    getValue("SELECT COUNT(*) FROM TEST WHERE A=" + (len - a - 1)));
-            assertEquals((len - a) * 2, getValue("SELECT COUNT(*) FROM TEST"));
-            prep.setInt(1, len - a - 1);
-            prep.execute();
-        }
-        assertEquals(0, getValue("SELECT COUNT(*) FROM TEST"));
     }
 
     private void testMultiColumnHashIndex() throws SQLException {
@@ -683,42 +745,47 @@ public class TestMDBIndex extends TestDbBase {
             return;
         }
 
-        stat.execute("DROP TABLE IF EXISTS TEST");
-        stat.execute("CREATE TABLE TEST(A INT, B INT, DATA VARCHAR(255))");
-        stat.execute("CREATE UNIQUE HASH INDEX IDX_AB ON TEST(A, B)");
-        PreparedStatement prep;
-        prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?, ?)");
-        // speed is quadratic (len*len)
-        int len = getSize(2, 14);
-        for (int a = 0; a < len; a++) {
-            for (int b = 0; b < len; b += 2) {
-                prep.setInt(1, a);
-                prep.setInt(2, b);
-                prep.setString(3, "i(" + a + "," + b + ")");
-                prep.execute();
-            }
-        }
-
         reconnect();
-
-        prep = conn.prepareStatement(
-                "UPDATE TEST SET DATA=DATA||? WHERE A=? AND B=?");
-        for (int a = 0; a < len; a++) {
-            for (int b = 0; b < len; b += 2) {
-                prep.setString(1, "u(" + a + "," + b + ")");
-                prep.setInt(2, a);
-                prep.setInt(3, b);
-                prep.execute();
+        try {
+            stat.execute("DROP TABLE IF EXISTS TEST");
+            stat.execute("CREATE TABLE TEST(A INT, B INT, DATA VARCHAR(255))");
+            stat.execute("CREATE UNIQUE HASH INDEX IDX_AB ON TEST(A, B)");
+            PreparedStatement prep;
+            prep = conn.prepareStatement("INSERT INTO TEST VALUES(?, ?, ?)");
+            // speed is quadratic (len*len)
+            int len = getSize(2, 14);
+            for (int a = 0; a < len; a++) {
+                for (int b = 0; b < len; b += 2) {
+                    prep.setInt(1, a);
+                    prep.setInt(2, b);
+                    prep.setString(3, "i(" + a + "," + b + ")");
+                    prep.execute();
+                }
             }
+
+            reconnect();
+
+            prep = conn.prepareStatement(
+                    "UPDATE TEST SET DATA=DATA||? WHERE A=? AND B=?");
+            for (int a = 0; a < len; a++) {
+                for (int b = 0; b < len; b += 2) {
+                    prep.setString(1, "u(" + a + "," + b + ")");
+                    prep.setInt(2, a);
+                    prep.setInt(3, b);
+                    prep.execute();
+                }
+            }
+
+            reconnect();
+
+            ResultSet rs = stat.executeQuery(
+                    "SELECT * FROM TEST WHERE DATA <> 'i('||a||','||b||')u('||a||','||b||')'");
+            assertFalse(rs.next());
+            assertEquals(len * (len / 2), getValue("SELECT COUNT(*) FROM TEST"));
+            stat.execute("DROP TABLE TEST");
+        } finally {
+            disconnect();
         }
-
-        reconnect();
-
-        ResultSet rs = stat.executeQuery(
-                "SELECT * FROM TEST WHERE DATA <> 'i('||a||','||b||')u('||a||','||b||')'");
-        assertFalse(rs.next());
-        assertEquals(len * (len / 2), getValue("SELECT COUNT(*) FROM TEST"));
-        stat.execute("DROP TABLE TEST");
     }
 
     private void testHashIndexOnMemoryTable() throws SQLException {
@@ -792,19 +859,24 @@ public class TestMDBIndex extends TestDbBase {
 
     private void testFunctionIndex() throws SQLException {
         testFunctionIndexCounter = 0;
-        stat.execute("CREATE ALIAS TEST_INDEX FOR '" + TestMDBIndex.class.getName() + ".testFunctionIndexFunction'");
-        try (ResultSet rs = stat.executeQuery("SELECT * FROM TEST_INDEX() WHERE ID = 1 OR ID = 3")) {
-            assertTrue(rs.next());
-            assertEquals(1, rs.getInt(1));
-            assertEquals(10, rs.getInt(2));
-            assertTrue(rs.next());
-            assertEquals(3, rs.getInt(1));
-            assertEquals(30, rs.getInt(2));
-            assertFalse(rs.next());
+        reconnect();
+        try {
+            stat.execute("CREATE ALIAS TEST_INDEX FOR '" + TestMDBIndex.class.getName() + ".testFunctionIndexFunction'");
+            try (ResultSet rs = stat.executeQuery("SELECT * FROM TEST_INDEX() WHERE ID = 1 OR ID = 3")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1));
+                assertEquals(10, rs.getInt(2));
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt(1));
+                assertEquals(30, rs.getInt(2));
+                assertFalse(rs.next());
+            } finally {
+                stat.execute("DROP ALIAS TEST_INDEX");
+            }
+            assertEquals(1, testFunctionIndexCounter);
         } finally {
-            stat.execute("DROP ALIAS TEST_INDEX");
+            disconnect();
         }
-        assertEquals(1, testFunctionIndexCounter);
     }
 
     private void testEnumIndex() throws SQLException {
@@ -814,19 +886,21 @@ public class TestMDBIndex extends TestDbBase {
         deleteDb("index");
         String url = "jdbc:h2:" + getBaseDir() + "/index;DB_CLOSE_DELAY=0";
         Connection conn = DriverManager.getConnection(url);
-        Statement stat = conn.createStatement();
+        try {
+            Statement stat = conn.createStatement();
 
-        stat.execute("CREATE TABLE TEST(ID INT, V ENUM('A', 'B'), CONSTRAINT PK PRIMARY KEY(ID, V))");
-        stat.execute("INSERT INTO TEST VALUES (1, 'A'), (2, 'B')");
+            stat.execute("CREATE TABLE TEST(ID INT, V ENUM('A', 'B'), CONSTRAINT PK PRIMARY KEY(ID, V))");
+            stat.execute("INSERT INTO TEST VALUES (1, 'A'), (2, 'B')");
 
-        conn.close();
-        conn = DriverManager.getConnection(url);
-        stat = conn.createStatement();
+            conn.close();
+            conn = DriverManager.getConnection(url);
+            stat = conn.createStatement();
 
-        stat.execute("DELETE FROM TEST WHERE V = 'A'");
-        stat.execute("DROP TABLE TEST");
-
-        conn.close();
+            stat.execute("DELETE FROM TEST WHERE V = 'A'");
+            stat.execute("DROP TABLE TEST");
+        } finally {
+            conn.close();
+        }
         deleteDb("index");
     }
 

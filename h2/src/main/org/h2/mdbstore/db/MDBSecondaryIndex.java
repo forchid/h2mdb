@@ -176,12 +176,6 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         if (minMax != null) {
             row.setKey(minMax ? Long.MAX_VALUE : Long.MIN_VALUE);
         }
-        if (row instanceof DefaultRow) {
-            for (int i = row.getColumnCount() - 1; i >= 0; i--) {
-                Value v = row.getValue(i);
-                if (v == null) row.setValue(i, ValueNull.INSTANCE);
-            }
-        }
         return row;
     }
 
