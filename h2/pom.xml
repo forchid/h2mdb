@@ -38,7 +38,7 @@
 
   <properties>
     <maven.compiler.release>11</maven.compiler.release>
-    <asm.version>9.5</asm.version>
+    <asm.version>9.11.1</asm.version>
     <jts.version>1.19.0</jts.version>
     <junit.version>5.10.0</junit.version>
     <lucene.version>9.7.0</lucene.version>

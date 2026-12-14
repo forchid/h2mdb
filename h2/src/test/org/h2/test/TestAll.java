@@ -482,6 +482,7 @@ java org.h2.test.TestAll timer
 //                        ",org.h2.samples.UpdatableView" +
                         ",org.h2.server.TcpServer" +
                         ",org.h2.test.db.*" +
+                        ",org.h2.test.mdb.db.*" +
 //                        ",org.h2.test.db.TestFunctions" +
 //                        ",org.h2.test.db.TestFunctionOverload" +
 //                        ",org.h2.test.db.TestIndex" +

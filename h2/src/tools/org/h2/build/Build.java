@@ -34,7 +34,7 @@ import org.h2.build.doc.XMLParser;
  */
 public class Build extends BuildBase {
 
-    private static final String ASM_VERSION = "9.5";
+    private static final String ASM_VERSION = "9.11.1";
 
     private static final String ARGS4J_VERSION = "2.33";
 
@@ -435,7 +435,7 @@ public class Build extends BuildBase {
                 "2fe4ba3d31d5067878e468c96aa039005a9134d3", offline);
         downloadUsingMaven("ext/asm-" + ASM_VERSION + ".jar",
                 "org.ow2.asm", "asm", ASM_VERSION,
-                "dc6ea1875f4d64fbc85e1691c95b96a3d8569c90");
+                "edb29aa0c2da2918ce338fb7b218c21ea138dde2");
         downloadUsingMaven("ext/apiguardian-api-" + APIGUARDIAN_VERSION + ".jar",
                 "org.apiguardian", "apiguardian-api", APIGUARDIAN_VERSION,
                 "a231e0d844d2721b0fa1b238006d15c6ded6842a");
@@ -492,14 +492,14 @@ public class Build extends BuildBase {
                     "f67f5ffaa5f5130cf6fb9b133da00c7df3b532a5");
             downloadUsingMaven("ext/asm-util-" + ASM_VERSION + ".jar",
                     "org.ow2.asm", "asm-util", ASM_VERSION,
-                    "64b5a1fc8c1b15ed2efd6a063e976bc8d3dc5ffe");
+                    "8694259cfbd6a5cbc65148b278b4d07af46a57d7");
         }
         downloadUsingMaven("ext/asm-commons-" + ASM_VERSION + ".jar",
                 "org.ow2.asm", "asm-commons", ASM_VERSION,
-                "19ab5b5800a3910d30d3a3e64fdb00fd0cb42de0");
+                "3707c04c3f7197c3d1d8dbc728b791a58809a59e");
         downloadUsingMaven("ext/asm-tree-" + ASM_VERSION + ".jar",
                 "org.ow2.asm", "asm-tree", ASM_VERSION,
-                "fd33c8b6373abaa675be407082fdfda35021254a");
+                "ad2b01f445d65aa84cb65900d1c848d121843986");
         downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
                 "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
                 "9ec5efd6f49d554e5a6675a30ece0f840da126fd");

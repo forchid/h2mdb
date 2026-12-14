@@ -52,7 +52,7 @@ public class TestMDBIndex extends TestDbBase {
         int to = config.lockTimeout;
         config.lockTimeout = 50000;
         try {
-            //testConcurrentUpdate();
+            testConcurrentUpdate();
         } finally {
             config.lockTimeout = to;
         }
