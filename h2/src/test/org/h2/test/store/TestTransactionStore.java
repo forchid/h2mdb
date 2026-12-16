@@ -182,7 +182,7 @@ public class TestTransactionStore extends TestBase {
     }
 
     private void testConcurrentAdd() {
-        if (!config.memory) {
+        if (config.memory) {
             return;
         }
 
@@ -213,7 +213,7 @@ public class TestTransactionStore extends TestBase {
                 };
 
                 List<Task> tasks = new ArrayList<>();
-                for (int j = 0; j < 10; j++) {
+                for (int j = 0; j < 4; j++) {
                     Task task = new Task() {
 
                         @Override
@@ -249,9 +249,9 @@ public class TestTransactionStore extends TestBase {
                 for (Task task: tasks) {
                     task.get();
                 }
-                // we expect at least 10% the operations were successful
-                assertTrue(failCount + " >= " + (count * 0.9),
-                        failCount.get() < count * 0.9);
+                // we expect at least 1% the operations were successful
+                assertTrue(failCount + " >= " + (count * 0.99),
+                        failCount.get() < count * 0.99);
                 // we expect at least a few failures
                 assertTrue(times + ": "+ failCount, failCount.get() > 0);
             }

@@ -227,8 +227,9 @@ public class TestMDBLob extends TestDbBase {
         if (config.lazy) {
             return;
         }
+
         deleteDb("lob");
-        final String url = getURL("lob;lob_timeout=200", true);
+        String url = getURL("lob;lob_timeout=200", true);
         try (Connection conn = getConnection(url)) {
             Statement stat = conn.createStatement();
             stat.execute("create table test(id int primary key, data clob)");
@@ -253,7 +254,12 @@ public class TestMDBLob extends TestDbBase {
             Thread.sleep(250);
             // start a new transaction, to be sure
             stat.execute("delete from test");
-            c1.getSubString(1, 3);
+            if (config.memory) {
+                // Ignore lob `remove()` in memory database.
+                c1.getSubString(1, 3);
+            } else {
+                assertThrows(SQLException.class, c1).getSubString(1, 3);
+            }
             conn.close();
             assertThrows(SQLException.class, c1).getSubString(1, 3);
         }
