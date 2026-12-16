@@ -19,7 +19,7 @@ public interface TxEngine extends AutoCloseable {
     /**
      * Hard limit on the number of concurrently opened transactions
      */
-    int MAX_OPEN_TRANSACTIONS = Utils.getProperty("h2.maxOpenTransactions", 255);
+    int MAX_OPEN_TRANSACTIONS = Utils.getProperty("h2.maxOpenTransactions", 1023);
 
 
     /**

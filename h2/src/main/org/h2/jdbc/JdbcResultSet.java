@@ -2141,7 +2141,7 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
         }
     }
 
-    private void updateAscii(int columnIndex, InputStream x, long length) {
+    private void updateAscii(int columnIndex, InputStream x, long length) throws SQLException {
         update(columnIndex, conn.createClob(IOUtils.getAsciiReader(x), length));
     }
 
@@ -2681,7 +2681,7 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
         }
     }
 
-    private void updateBlobImpl(int columnIndex, InputStream x, long length) {
+    private void updateBlobImpl(int columnIndex, InputStream x, long length) throws SQLException {
         update(columnIndex, conn.createBlob(x, length));
     }
 
@@ -4143,7 +4143,7 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
         }
     }
 
-    private void updateClobImpl(int columnIndex, Reader x, long length) {
+    private void updateClobImpl(int columnIndex, Reader x, long length) throws SQLException {
         update(columnIndex, conn.createClob(x, length));
     }
 

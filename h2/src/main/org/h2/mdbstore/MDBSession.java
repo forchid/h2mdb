@@ -369,8 +369,12 @@ public class MDBSession implements AutoCloseable {
     private void prepare(boolean xlock) {
         if (this.readOnly) {
             MDBStore.LocalTxn localTxn = this.txnState;
-            if (localTxn == null) this.store.begin(true);
-            else this.store.localTxn.set(localTxn);
+            if (localTxn == null) {
+                this.store.begin(true);
+            } else {
+                localTxn.incBinds();
+                this.store.localTxn.set(localTxn);
+            }
         } else {
             // Note that the writer txn must be bound to a thread, so here
             // is different with the reader txn.
@@ -390,7 +394,9 @@ public class MDBSession implements AutoCloseable {
     private boolean cleanup(boolean xlock) {
         MDBStore.LocalTxn txnState = this.store.localTxn.get();
         if (this.readOnly) {
-            if (txnState != null) this.store.localTxn.remove();
+            if (txnState != null && txnState.decBinds() == 0) {
+                this.store.localTxn.remove();
+            }
             this.txnState = txnState;
             return false;
         } else {

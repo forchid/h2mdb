@@ -1027,7 +1027,6 @@ public class MDBStore implements AutoCloseable {
     private void doCloseStore(boolean normalShutdown, int allowedCompactionTime) {
         // Wait all active transactions finished.
         while (!this.txnCounter.compareAndSet(0, Long.MIN_VALUE)) {
-            System.err.println("txCounter remain "+ this.txnCounter.get());
             LockSupport.park(this);
         }
 
@@ -1139,6 +1138,7 @@ public class MDBStore implements AutoCloseable {
         private WriteBuffer buffer;
 
         private Savepoint curr;
+        private int binds = 1;
 
         private LocalTxn(long id, Txn<?> root) {
             this.root = root;
@@ -1148,6 +1148,14 @@ public class MDBStore implements AutoCloseable {
         private void setSavepoint(Savepoint sp) {
             sp.parent = this.curr;
             this.curr = sp;
+        }
+
+        int incBinds() {
+            return this.binds++;
+        }
+
+        int decBinds() {
+            return --this.binds;
         }
 
         WriteBuffer buffer() {
@@ -1178,7 +1186,7 @@ public class MDBStore implements AutoCloseable {
         boolean readOnly;
         long mapSize = 64L << 30;
         int maxDbs = 1 << 16;
-        int maxReaders = 1000;
+        int maxReaders = 1024;
         boolean noSync;
 
         int lockTimeout;
@@ -1263,7 +1271,7 @@ public class MDBStore implements AutoCloseable {
         }
 
         /**
-         * Set the store max reader count(default 1000).
+         * Set the store max reader count(default 1024).
          *
          * @param maxReaders the store max reader count
          * @return this

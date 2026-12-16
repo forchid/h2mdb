@@ -400,6 +400,12 @@ public class IOUtils {
         }
     }
 
+    public static Reader getBufferedReader(InputStream in) {
+        // InputStreamReader may read some more bytes
+        return in == null ? null : new BufferedReader(
+                new InputStreamReader(in, StandardCharsets.UTF_8));
+    }
+
     /**
      * Create a reader to read from an input stream using the UTF-8 format. If
      * the input stream is null, this method returns null. The InputStreamReader
@@ -410,9 +416,8 @@ public class IOUtils {
      * @return the reader
      */
     public static Reader getReader(InputStream in) {
-        // InputStreamReader may read some more bytes
-        return in == null ? null : new BufferedReader(
-                new InputStreamReader(in, StandardCharsets.UTF_8));
+        // InputStreamReader may read some more bytes, and has a buffer.
+        return in == null ? null : new InputStreamReader(in, StandardCharsets.UTF_8);
     }
 
     /**
@@ -425,6 +430,10 @@ public class IOUtils {
     public static Writer getBufferedWriter(OutputStream out) {
         return out == null ? null : new BufferedWriter(
                 new OutputStreamWriter(out, StandardCharsets.UTF_8));
+    }
+
+    public static Writer getWriter(OutputStream out) {
+        return out == null ? null : new OutputStreamWriter(out, StandardCharsets.UTF_8);
     }
 
     /**

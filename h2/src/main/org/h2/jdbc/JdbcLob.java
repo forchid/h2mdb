@@ -14,6 +14,7 @@ import java.io.Writer;
 import java.sql.SQLException;
 
 import org.h2.api.ErrorCode;
+import org.h2.engine.Constants;
 import org.h2.message.DbException;
 import org.h2.message.TraceObject;
 import org.h2.mvstore.DataUtils;
@@ -39,6 +40,8 @@ public abstract class JdbcLob extends TraceObject {
             super.close();
             try {
                 task.get();
+            } catch (RuntimeException e) {
+                throw e;
             } catch (Exception e) {
                 throw DataUtils.convertToIOException(e);
             }
@@ -186,7 +189,7 @@ public abstract class JdbcLob extends TraceObject {
      * @throws IOException If an I/O error occurs.
      */
     Writer setCharacterStreamImpl() throws IOException {
-        return IOUtils.getBufferedWriter(setClobOutputStreamImpl());
+        return IOUtils.getWriter(setClobOutputStreamImpl());
     }
 
     /**
@@ -199,11 +202,13 @@ public abstract class JdbcLob extends TraceObject {
         // PipedReader / PipedWriter are a lot slower
         // than PipedInputStream / PipedOutputStream
         // (Sun/Oracle Java 1.6.0_20)
-        final PipedInputStream in = new PipedInputStream();
+        final PipedInputStream in = new PipedInputStream(Constants.IO_BUFFER_SIZE);
         final Task task = new Task() {
             @Override
-            public void call() {
-                completeWrite(conn.createClob(IOUtils.getReader(in), -1));
+            public void call() throws Exception {
+                try (Reader reader = IOUtils.getReader(in)) {
+                    completeWrite(conn.createClob(reader, -1));
+                }
             }
         };
         LobPipedOutputStream out = new LobPipedOutputStream(in, task);

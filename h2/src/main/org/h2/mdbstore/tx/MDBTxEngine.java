@@ -122,6 +122,34 @@ public class MDBTxEngine implements TxEngine {
         this.timeoutMillis = timeoutMillis;
     }
 
+    private void flipCommittingTransactionsBit(int transactionId, boolean committed) {
+        boolean success;
+        do {
+            VersionedBitSet original = this.committingTransactions.get();
+            assert original.get(transactionId) != committed :
+                    committed ? "Double commit" : "Mysterious bit's disappearance";
+            VersionedBitSet result = new VersionedBitSet(original, transactionId);
+            success = this.committingTransactions.compareAndSet(original, result);
+        } while(!success);
+    }
+
+    /**
+     * Commit a transaction.
+     *
+     * @param t transaction to commit
+     */
+    void commit(MDBTx t) {
+        int transactionId = t.transactionId;
+        // This is an atomic action that causes all changes
+        // made by this transaction, to be considered as "committed"
+        flipCommittingTransactionsBit(transactionId, true);
+        try {
+            t.doCommit();
+        } finally {
+            flipCommittingTransactionsBit(transactionId, false);
+        }
+    }
+
     public DbException convertLmdbException(LmdbException e) {
         if (e instanceof Txn.ReadWriteRequiredException) {
             throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, e, e.getMessage());
@@ -142,7 +170,7 @@ public class MDBTxEngine implements TxEngine {
     }
 
     @Override
-    public void init(RollbackListener listener) {
+    public void init(RollbackListener ignore) {
         this.state.compareAndSet(OPEN, READY);
     }
 
@@ -182,7 +210,11 @@ public class MDBTxEngine implements TxEngine {
      */
     @Override
     public MDBTx begin() {
-        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.READ_COMMITTED, false);
+        return begin(false);
+    }
+
+    public MDBTx begin(boolean readOnly) {
+        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.REPEATABLE_READ, readOnly);
     }
 
     /**
@@ -268,8 +300,11 @@ public class MDBTxEngine implements TxEngine {
     void endTransaction(MDBTx t) {
         int txId = t.transactionId;
         assert !this.committingTransactions.get().get(txId);
-        t.doClose();
-        releaseTransactionSlot(txId);
+        try {
+            t.doClose();
+        } finally {
+            releaseTransactionSlot(txId);
+        }
     }
 
     void releaseTransactionSlot(int txId) {

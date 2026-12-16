@@ -23,7 +23,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicLong;
 import org.h2.api.ErrorCode;
 import org.h2.engine.Database;
-import org.h2.engine.SessionLocal;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.MVMap;
@@ -376,7 +375,7 @@ public final class LobStorageMap implements LobStorageInterface
     }
 
     @Override
-    public void removeAllForTable(SessionLocal ignore, int tableId) {
+    public void removeAllForTable(int tableId) {
         if (mvStore.isClosed()) {
             return;
         }
@@ -432,7 +431,7 @@ public final class LobStorageMap implements LobStorageInterface
             Utils.shutdownExecutor(cleanupExecutor);
             if (!mvStore.isClosed() && mvStore.isVersioningRequired()) {
                 // remove all session variables and temporary lobs
-                removeAllForTable(null, LobStorageFrontend.TABLE_ID_SESSION_VARIABLE);
+                removeAllForTable(LobStorageFrontend.TABLE_ID_SESSION_VARIABLE);
                 // remove all dead LOBs, even deleted in current version, before the store closed
                 cleanup(mvStore.getCurrentVersion() + 1);
             }

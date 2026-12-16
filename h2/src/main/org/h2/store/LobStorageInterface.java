@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 
-import org.h2.engine.SessionLocal;
 import org.h2.value.ValueBlob;
 import org.h2.value.ValueClob;
 import org.h2.value.ValueLob;
@@ -77,10 +76,9 @@ public interface LobStorageInterface {
     /**
      * Remove all LOBs for this table.
      *
-     * @param session the session
      * @param tableId the table id
      */
-    void removeAllForTable(SessionLocal session, int tableId);
+    void removeAllForTable(int tableId);
 
     /**
      * Whether the storage is read-only

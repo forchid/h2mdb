@@ -80,7 +80,11 @@ public abstract class Task implements Runnable {
     public Object get() {
         Exception e = getException();
         if (e != null) {
-            throw new RuntimeException(e);
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException)e;
+            } else {
+                throw new RuntimeException(e);
+            }
         }
         return result;
     }

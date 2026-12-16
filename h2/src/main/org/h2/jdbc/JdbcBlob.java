@@ -6,7 +6,6 @@
 package org.h2.jdbc;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -179,17 +178,21 @@ public final class JdbcBlob extends JdbcLob implements Blob {
             if (pos != 1) {
                 throw DbException.getInvalidValueException("pos", pos);
             }
-            final PipedInputStream in = new PipedInputStream();
+            final PipedInputStream in = new PipedInputStream(Constants.IO_BUFFER_SIZE);
             final Task task = new Task() {
                 @Override
-                public void call() {
-                    completeWrite(conn.createBlob(in, -1));
+                public void call() throws Exception {
+                    try {
+                        completeWrite(conn.createBlob(in, -1));
+                    } finally {
+                        IOUtils.closeSilently(in);
+                    }
                 }
             };
             LobPipedOutputStream out = new LobPipedOutputStream(in, task);
             task.execute();
             state = State.SET_CALLED;
-            return new BufferedOutputStream(out);
+            return out;
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -217,30 +220,31 @@ public final class JdbcBlob extends JdbcLob implements Blob {
                     return 1;
                 }
                 // TODO performance: blob pattern search is slow
-                BufferedInputStream in = new BufferedInputStream(value.getInputStream());
-                IOUtils.skipFully(in, start - 1);
-                int pos = 0;
-                int patternPos = 0;
-                while (true) {
-                    int x = in.read();
-                    if (x < 0) {
-                        break;
+                try (BufferedInputStream in = new BufferedInputStream(value.getInputStream())) {
+                    IOUtils.skipFully(in, start - 1);
+                    int pos = 0;
+                    int patternPos = 0;
+                    while (true) {
+                        int x = in.read();
+                        if (x < 0) {
+                            break;
+                        }
+                        if (x == (pattern[patternPos] & 0xff)) {
+                            if (patternPos == 0) {
+                                in.mark(pattern.length);
+                            }
+                            if (patternPos == pattern.length) {
+                                return pos - patternPos;
+                            }
+                            patternPos++;
+                        } else {
+                            if (patternPos > 0) {
+                                in.reset();
+                                pos -= patternPos;
+                            }
+                        }
+                        pos++;
                     }
-                    if (x == (pattern[patternPos] & 0xff)) {
-                        if (patternPos == 0) {
-                            in.mark(pattern.length);
-                        }
-                        if (patternPos == pattern.length) {
-                            return pos - patternPos;
-                        }
-                        patternPos++;
-                    } else {
-                        if (patternPos > 0) {
-                            in.reset();
-                            pos -= patternPos;
-                        }
-                    }
-                    pos++;
                 }
                 return -1;
             } catch (Exception e) {

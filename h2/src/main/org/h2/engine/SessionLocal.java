@@ -6,19 +6,7 @@
 package org.h2.engine;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.BitSet;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Map;
-import java.util.Random;
-import java.util.Set;
-import java.util.WeakHashMap;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import org.h2.api.ErrorCode;
 import org.h2.api.JavaObjectSerializer;
@@ -44,6 +32,7 @@ import org.h2.mvstore.db.MVTable;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
+import org.h2.storage.db.SessionBindable;
 import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.db.StoreEngine;
 import org.h2.storage.StoreMap;
@@ -51,7 +40,8 @@ import org.h2.storage.tx.Tx;
 import org.h2.storage.db.StoreTable;
 import org.h2.store.DataHandler;
 import org.h2.store.InDoubtTransaction;
-import org.h2.store.LobStorageFrontend;
+import static org.h2.store.LobStorageFrontend.*;
+import org.h2.store.LobStorageInterface;
 import org.h2.table.Table;
 import org.h2.util.DateTimeUtils;
 import org.h2.util.HasSQL;
@@ -144,6 +134,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
     private final int serialId = nextSerialId++;
     private Database database;
+    private SessionBindable bindableLobStorage;
     private User user;
     private final int id;
 
@@ -277,6 +268,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         this.timeZone = DateTimeUtils.getTimeZone();
         this.sessionStart = DateTimeUtils.currentTimestamp(timeZone, commandStartOrEnd = Instant.now());
         this.readOnly = database.isReadOnly();
+
+        LobStorageInterface lobStorage = database.getLobStorage();
+        if (lobStorage instanceof SessionBindable) {
+            this.bindableLobStorage = (SessionBindable)lobStorage;
+        }
     }
 
     public void setLazyQueryExecution(boolean lazyQueryExecution) {
@@ -335,7 +331,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         } else {
             if (value instanceof ValueLob) {
                 // link LOB values, to make sure we have our own object
-                value = ((ValueLob) value).copy(getDatabase(), LobStorageFrontend.TABLE_ID_SESSION_VARIABLE);
+                value = ((ValueLob) value).copy(getDatabase(), TABLE_ID_SESSION_VARIABLE);
             }
             old = variables.put(name, value);
         }
@@ -690,6 +686,41 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         return database;
     }
 
+    private boolean isLobStorageBound() {
+        SessionBindable storage = this.bindableLobStorage;
+        if (storage != null) {
+            return storage.isBound(this);
+        } else {
+            return false;
+        }
+    }
+
+    /**
+     * Try to bind the session into the bindable lob storage.
+     *
+     * @return true if this call binding ok, false otherwise
+     */
+    public boolean tryBindLobStorage() {
+        if (isLobStorageBound()) {
+            return false;
+        }
+
+        SessionBindable storage = this.bindableLobStorage;
+        if (storage == null) {
+            return false;
+        } else {
+            storage.bindSession(this);
+            return true;
+        }
+    }
+
+    public void unbindLobStorage() {
+        SessionBindable storage = this.bindableLobStorage;
+        if (storage != null) {
+            storage.unbindSession(this);
+        }
+    }
+
     /**
      * Commit the current transaction. If the statement was not a data
      * definition statement, and if there are temporary tables that should be
@@ -699,26 +730,42 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public void commit(boolean ddl) {
         beforeCommitOrRollback();
-        Tx tx = transaction;
-        if (tx != null) {
+        Tx tx = this.transaction;
+        if (tx == null) {
+            return;
+        }
+
+        boolean bindOk = tryBindLobStorage();
+        try {
+            boolean committed = false;
             try {
                 markUsedTablesAsUpdated();
-                tx.commit();
-                markUsedTablesAsUpdated();
+                if (!ddl) {
+                    // Do not clean the temp tables if the last command was a creation or drop
+                    cleanTempTables(false);
+                }
                 removeTemporaryLobs(true);
+                doRemoveLobs();
+                tx.commit();
+                committed = true;
+                markUsedTablesAsUpdated();
+                clearRemovedLobs(true);
                 endTransaction();
             } finally {
-                transaction = null;
-            }
-            if (!ddl) {
-                // do not clean the temp tables if the last command was a creation or drop
-                cleanTempTables(false);
-                if (autoCommitAtTransactionEnd) {
-                    autoCommit = true;
-                    autoCommitAtTransactionEnd = false;
+                if (committed) {
+                    this.transaction = null;
+                    if (!ddl && this.autoCommitAtTransactionEnd) {
+                        this.autoCommit = true;
+                        this.autoCommitAtTransactionEnd = false;
+                    }
                 }
             }
+
             analyzeTables();
+        } finally {
+            if (bindOk || !this.autoCommit) {
+                unbindLobStorage();
+            }
         }
     }
 
@@ -731,7 +778,6 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     private void markUsedTablesAsUpdated() {
-        // TODO should not rely on locking
         if (!this.updates.isEmpty()) {
             long nextModificationDataId = this.database.getNextModificationDataId();
             Table[] array = this.updates.toArray(new Table[0]);
@@ -764,17 +810,20 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         }
     }
 
-    private void removeTemporaryLobs(boolean onTimeout) {
+    private boolean removeTemporaryLobs(boolean onTimeout) {
+        boolean modified = false;
         if (temporaryLobs != null) {
             for (ValueLob v : temporaryLobs) {
                 if (!v.isLinkedToTable()) {
                     v.remove();
+                    modified = true;
                 }
             }
             temporaryLobs.clear();
         }
         if (temporaryResultLobs != null && !temporaryResultLobs.isEmpty()) {
-            long keepYoungerThan = System.nanoTime() - getDatabase().getSettings().lobTimeout * 1_000_000L;
+            int lobTimeout = getDatabase().getSettings().lobTimeout;
+            long keepYoungerThan = System.nanoTime() - lobTimeout * 1_000_000L;
             while (!temporaryResultLobs.isEmpty()) {
                 TimeoutValue tv = temporaryResultLobs.getFirst();
                 if (onTimeout && tv.created - keepYoungerThan >= 0) {
@@ -783,9 +832,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 ValueLob v = temporaryResultLobs.removeFirst().value;
                 if (!v.isLinkedToTable()) {
                     v.remove();
+                    modified = true;
                 }
             }
         }
+        return modified;
     }
 
     private void beforeCommitOrRollback() {
@@ -797,22 +848,35 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         getDatabase().throwLastBackgroundException();
     }
 
-    private void endTransaction() {
-        if (removeLobMap != null && !removeLobMap.isEmpty()) {
-            for (ValueLob v : removeLobMap.values()) {
+    private void doRemoveLobs() {
+        if (this.removeLobMap != null && !this.removeLobMap.isEmpty()) {
+            for (ValueLob v : this.removeLobMap.values()) {
                 v.remove();
             }
-            removeLobMap = null;
+            // Here can't clear the lob map, because commit() may be failed.
         }
-        updates.clear();
+    }
+
+    private void clearRemovedLobs(boolean removed) {
+        if (!removed && this.bindableLobStorage == null) {
+            doRemoveLobs();
+        }
+        this.removeLobMap = null;
+    }
+
+    /**
+     * Clear updated tables and release all table locks.
+     */
+    private void endTransaction() {
+        this.updates.clear();
         unlockAll();
-        if (idsToRelease != null) {
-            getDatabase().releaseDatabaseObjectIds(idsToRelease);
-            idsToRelease = null;
+        if (this.idsToRelease != null) {
+            getDatabase().releaseDatabaseObjectIds(this.idsToRelease);
+            this.idsToRelease = null;
         }
-        Tx tx = transaction;
+        Tx tx = this.transaction;
         if (tx != null && !tx.allowNonRepeatableRead()) {
-            snapshotDataModificationId = getDatabase().getNextModificationDataId();
+            this.snapshotDataModificationId = getDatabase().getNextModificationDataId();
         }
     }
 
@@ -832,13 +896,23 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     public void rollback() {
         beforeCommitOrRollback();
         rollbackTo(null);
-        idsToRelease = null;
-        cleanTempTables(false);
-        if (autoCommitAtTransactionEnd) {
-            autoCommit = true;
-            autoCommitAtTransactionEnd = false;
+        this.idsToRelease = null;
+        try {
+            if (!this.autoCommit) {
+                unbindLobStorage();
+            }
+            boolean modified = cleanTempTables(false);
+            if (this.autoCommitAtTransactionEnd) {
+                this.autoCommit = true;
+                this.autoCommitAtTransactionEnd = false;
+            }
+            if (modified) {
+                commit(true);
+            }
+        } finally {
+            clearRemovedLobs(false);
+            endTransaction();
         }
-        endTransaction();
     }
 
     /**
@@ -919,11 +993,13 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         // this is the only operation that can be invoked concurrently
         // so, we should prevent double-closure
         if (state.getAndSet(State.CLOSED) != State.CLOSED) {
+            boolean failed = true;
             // Note that here has race conditions such as the another thread has already
             // executed near `parser.prepareCommand()` in this session method `prepareLocal()`,
             // so here must sync by using this session lock.
             lock();
             try {
+                tryBindLobStorage();
                 if (queryCache != null) {
                     queryCache.clear();
                 }
@@ -933,24 +1009,35 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 // release any open table locks
                 if (hasPreparedTransaction()) {
                     unlockAll();
-                    removeLobMap = null;
+                    this.removeLobMap = null;
                     endTransaction();
                 } else {
                     rollback();
-                    removeTemporaryLobs(false);
-                    cleanTempTables(true);
-                    commit(true);       // temp table removal may have opened new transaction
+                    tryBindLobStorage();
+                    boolean modified = removeTemporaryLobs(false);
+                    modified = cleanTempTables(true) || modified;
+                    if (modified) {
+                        // temp table removal may have opened new transaction
+                        commit(true);
+                        tryBindLobStorage();
+                    }
                 }
 
                 // Table#removeChildrenAndResources can take the meta lock,
                 // and we need to unlock before we call removeSession(), which might
                 // want to take the meta lock using the system session.
-                database.unlockMeta(this);
+                this.database.unlockMeta(this);
+                failed = false;
+                unbindLobStorage();
             } finally {
+                if (failed) {
+                    unbindLobStorage();
+                }
                 try {
-                    database.removeSession(this);
-                    database = null;
-                    user = null;
+                    this.database.removeSession(this);
+                    this.bindableLobStorage = null;
+                    this.database = null;
+                    this.user = null;
                 } finally {
                     unlock();
                 }
@@ -1016,27 +1103,47 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         savepoints = null;
     }
 
-    private void cleanTempTables(boolean closeSession) {
-        if (localTempTables != null && !localTempTables.isEmpty()) {
-            Iterator<Table> it = localTempTables.values().iterator();
-            while (it.hasNext()) {
-                Table table = it.next();
-                if (closeSession || table.getOnCommitDrop()) {
-                    modificationId++;
-                    table.setModified();
-                    it.remove();
-                    // Exception thrown in org.h2.engine.Database.removeMeta
-                    // if line below is missing with TestDeadlock
-                    database.lockMeta(this);
-                    table.removeChildrenAndResources(this);
-                    if (closeSession) {
-                        database.throwLastBackgroundException();
+    /**
+     * Cleaning temporary tables when closing the session, and dropping / truncating
+     * tables when commit or rollback the current transaction by these tables' attrs.
+     *
+     * @param closeSession true if closing the session, otherwise false
+     * @return true if any table modified, otherwise false
+     */
+    private boolean cleanTempTables(boolean closeSession) {
+        Map<String, Table> tempTable = this.localTempTables;
+        boolean modified = false;
+        if (tempTable != null && !tempTable.isEmpty()) {
+            boolean bindOk = tryBindLobStorage();
+            try {
+                Iterator<Table> it = tempTable.values().iterator();
+                while (it.hasNext()) {
+                    Table table = it.next();
+                    if (closeSession || table.getOnCommitDrop()) {
+                        this.modificationId++;
+                        table.setModified();
+                        it.remove();
+                        // Exception thrown in org.h2.engine.Database.removeMeta
+                        // if line below is missing with TestDeadlock
+                        this.database.lockMeta(this);
+                        table.removeChildrenAndResources(this);
+                        if (closeSession) {
+                            this.database.throwLastBackgroundException();
+                        }
+                        modified = true;
+                    } else if (table.getOnCommitTruncate()) {
+                        table.truncate(this);
+                        modified = true;
                     }
-                } else if (table.getOnCommitTruncate()) {
-                    table.truncate(this);
+                }
+            } finally {
+                if (bindOk) {
+                    unbindLobStorage();
                 }
             }
         }
+
+        return modified;
     }
 
     public Random getRandom() {
@@ -1658,6 +1765,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             }
             transaction = store.begin(this, this.lockTimeout, id, isolationLevel, this.readOnly);
             startStatement = -1;
+            if (!this.autoCommit) {
+                tryBindLobStorage();
+            }
         }
         return transaction;
     }
@@ -1780,8 +1890,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         if (lobData instanceof LobDataInMemory) {
             return v;
         }
+
         int tableId = ((LobDataDatabase) lobData).getTableId();
-        if (tableId == LobStorageFrontend.TABLE_RESULT || tableId == LobStorageFrontend.TABLE_TEMP) {
+        if (tableId == TABLE_RESULT || tableId == TABLE_TEMP) {
             if (temporaryResultLobs == null) {
                 temporaryResultLobs = new LinkedList<>();
             }
@@ -1822,16 +1933,18 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     @Override
-    public void onRollback(StoreMap<Object, VersionedValue<Object>> map, Object key,
-                           VersionedValue<Object> existingValue,
-                           VersionedValue<Object> restoredValue) {
+    public void onRollback(StoreMap<?, ?> map, Object key, Object existingValue, Object restoredValue) {
         // Here we are relying on the fact that map which backs table's primary index
         // has the same name as the table itself
         StoreEngine store = getDatabase().getStore();
         StoreTable table = store.getTable(map.getName());
         if (table != null) {
-            Row oldRow = existingValue == null ? null : (Row) existingValue.getCurrentValue();
-            Row newRow = restoredValue == null ? null : (Row) restoredValue.getCurrentValue();
+            @SuppressWarnings("unchecked")
+            VersionedValue<Object> existing = (VersionedValue<Object>)existingValue;
+            @SuppressWarnings("unchecked")
+            VersionedValue<Object> restored = (VersionedValue<Object>)restoredValue;
+            Row oldRow = existingValue == null ? null : (Row) existing.getCurrentValue();
+            Row newRow = restoredValue == null ? null : (Row) restored.getCurrentValue();
             table.fireAfterRow(this, oldRow, newRow, true);
 
             if (table.getContainsLargeObject()) {
@@ -2143,11 +2256,15 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     public Session setThreadLocalSession() {
         Session oldSession = THREAD_LOCAL_SESSION.get();
         THREAD_LOCAL_SESSION.set(this);
+        tryBindLobStorage();
         return oldSession;
     }
 
     @Override
     public void resetThreadLocalSession(Session oldSession) {
+        if (this.autoCommit) {
+            unbindLobStorage();
+        }
         if (oldSession == null) {
             THREAD_LOCAL_SESSION.remove();
         } else {

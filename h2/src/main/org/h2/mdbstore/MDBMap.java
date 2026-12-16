@@ -717,23 +717,21 @@ public class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap<K, V> {
 
         KeyRange<B> keyRange;
         if (from == null && to == null) {
-            keyRange = KeyRange.all();
+            keyRange = reverse? KeyRange.allBackward():
+                                KeyRange.all();
         } else if (from == null) {
             B toBytes = writeKey(to, dbi);
-            keyRange = reverse?
-                    KeyRange.atMostBackward(toBytes):
-                    KeyRange.atMost(toBytes);
+            keyRange = reverse? KeyRange.atMostBackward(toBytes):
+                                KeyRange.atMost(toBytes);
         } else {
             B fromBytes = writeKey(from, dbi);
             if (to == null) {
-                keyRange = reverse?
-                        KeyRange.atLeastBackward(fromBytes):
-                        KeyRange.atLeast(fromBytes);
+                keyRange = reverse? KeyRange.atLeastBackward(fromBytes):
+                                    KeyRange.atLeast(fromBytes);
             } else {
                 B toBytes = writeKey(to, dbi);
-                keyRange = reverse?
-                        KeyRange.closedBackward(fromBytes, toBytes):
-                        KeyRange.closed(fromBytes, toBytes);
+                keyRange = reverse? KeyRange.closedBackward(fromBytes, toBytes):
+                                    KeyRange.closed(fromBytes, toBytes);
             }
         }
 

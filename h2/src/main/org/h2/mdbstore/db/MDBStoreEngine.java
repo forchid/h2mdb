@@ -177,9 +177,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void prepareCommit(SessionLocal session, String transactionName) {
-        MDBTx t = (MDBTx)session.getTransaction();
-        t.setName(transactionName);
-        t.prepare();
+        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -230,7 +228,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void populateInfo(BiConsumer<String, String> consumer) {
-        throw new UnsupportedOperationException();
+        // NOOP
     }
 
     @Override

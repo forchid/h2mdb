@@ -617,16 +617,19 @@ public abstract class TestBase {
      */
     protected void assertEqualReaders(Reader expected, Reader actual, int len)
             throws IOException {
-        for (int i = 0; len < 0 || i < len; i++) {
-            int ce = expected.read();
-            int ca = actual.read();
-            assertEquals("pos:" + i, ce, ca);
-            if (ce == -1) {
-                break;
+        try {
+            for (int i = 0; len < 0 || i < len; i++) {
+                int ce = expected.read();
+                int ca = actual.read();
+                assertEquals("pos:" + i, ce, ca);
+                if (ce == -1) {
+                    break;
+                }
             }
+        } finally {
+            expected.close();
+            actual.close();
         }
-        expected.close();
-        actual.close();
     }
 
     /**
@@ -637,31 +640,34 @@ public abstract class TestBase {
      * @param len the maximum length, or -1
      * @throws AssertionError if the values are not equal
      */
-    protected void assertEqualStreams(InputStream expected, InputStream actual,
-            int len) throws IOException {
+    protected void assertEqualStreams(InputStream expected, InputStream actual, int len)
+            throws IOException {
         // this doesn't actually read anything - just tests reading 0 bytes
-        actual.read(new byte[0]);
-        expected.read(new byte[0]);
-        actual.read(new byte[10], 3, 0);
-        expected.read(new byte[10], 0, 0);
-
-        for (int i = 0; len < 0 || i < len; i++) {
-            int ca = actual.read();
+        try {
             actual.read(new byte[0]);
-            int ce = expected.read();
-            if (ca != ce) {
-                assertEquals("Error at index " + i, ce, ca);
+            expected.read(new byte[0]);
+            actual.read(new byte[10], 3, 0);
+            expected.read(new byte[10], 0, 0);
+
+            for (int i = 0; len < 0 || i < len; i++) {
+                int ca = actual.read();
+                actual.read(new byte[0]);
+                int ce = expected.read();
+                if (ca != ce) {
+                    assertEquals("Error at index " + i, ce, ca);
+                }
+                if (ca == -1) {
+                    break;
+                }
             }
-            if (ca == -1) {
-                break;
-            }
+            actual.read(new byte[10], 3, 0);
+            expected.read(new byte[10], 0, 0);
+            actual.read(new byte[0]);
+            expected.read(new byte[0]);
+        } finally {
+            actual.close();
+            expected.close();
         }
-        actual.read(new byte[10], 3, 0);
-        expected.read(new byte[10], 0, 0);
-        actual.read(new byte[0]);
-        expected.read(new byte[0]);
-        actual.close();
-        expected.close();
     }
 
     /**

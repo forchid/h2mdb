@@ -5,7 +5,6 @@
  */
 package org.h2.jdbc;
 
-import java.io.BufferedOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -194,7 +193,7 @@ public final class JdbcSQLXML extends JdbcLob implements SQLXML {
             debugCodeCall("setBinaryStream");
             checkEditable();
             state = State.SET_CALLED;
-            return new BufferedOutputStream(setClobOutputStreamImpl());
+            return setClobOutputStreamImpl();
         } catch (Exception e) {
             throw logAndConvert(e);
         }

@@ -12,12 +12,12 @@ import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.tx.MDBTx;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
-import org.h2.mvstore.StreamStore;
 import org.h2.mvstore.WriteBuffer;
 import org.h2.mvstore.db.NullValueDataType;
 import org.h2.mvstore.type.BasicDataType;
 import org.h2.mvstore.type.ByteArrayDataType;
 import org.h2.mvstore.type.LongDataType;
+import org.h2.storage.db.SessionBindable;
 import org.h2.store.CountingReaderInputStream;
 import org.h2.store.LobStorageFrontend;
 import org.h2.store.LobStorageInterface;
@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * This class stores LOB objects in the database, in maps. This is the back-end
  * i.e. the server side of the LOB storage.
  */
-public final class MDBLobStorageMap implements LobStorageInterface {
+public final class MDBLobStorageMap implements LobStorageInterface, SessionBindable {
 
     private static final boolean TRACE = false;
 
@@ -63,11 +63,66 @@ public final class MDBLobStorageMap implements LobStorageInterface {
      */
     private static final String refMap = "lobRef";
 
-    private final SessionLocal session;
     private final Database database;
+    private final ThreadLocal<SessionLocal> session = new ThreadLocal<>();
     private final AtomicLong nextLobId = new AtomicLong(0);
 
-    private final StreamStore streamStore;
+    public MDBLobStorageMap(SessionLocal lobSession) {
+        this.database = lobSession.getDatabase();
+        // Open and init lob maps.
+        bindSession(lobSession);
+        try {
+            MDBStreamStore s = openStreamStore(getBoundTx());
+            if (s != null) {
+                s.close();
+            }
+        } finally {
+            unbindSession(lobSession);
+        }
+    }
+
+    /**
+     * The stream store data map.
+     * Key: stream store block id (long).
+     * Value: data (byte[]).
+     */
+    MDBStreamStore openStreamStore(MDBTx tx) {
+        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+        MDBMap<Long, byte[]> dataMap = openLobDataMap(tx);
+        openRefMap(tx);
+
+        MDBStreamStore streamStore = new MDBStreamStore(tx, dataMap);
+        boolean failed = true;
+        try {
+            // garbage collection of the last blocks
+            if (!tx.isReadOnly()) {
+                // don't re-use block ids, except at the very end
+                Long last = dataMap.lastKey();
+                if (last != null) {
+                    streamStore.setNextKey(last + 1);
+                }
+                // find the latest lob ID
+                Long id1 = lobMap.lastKey();
+                Long id2 = tempLobMap.lastKey(); // just in case we had unclean shutdown
+                long next = 1;
+                if (id1 != null) {
+                    next = id1 + 1;
+                }
+                if (id2 != null) {
+                    next = Math.max(next, id2 + 1);
+                }
+                this.nextLobId.set(next);
+            }
+
+            failed = false;
+            return streamStore;
+        } finally {
+            if (failed) {
+                streamStore.close();
+            }
+        }
+    }
 
     /**
      * Open map used to store LOB metadata map. It contains the mapping from the lob id
@@ -99,42 +154,6 @@ public final class MDBLobStorageMap implements LobStorageInterface {
                 BlobReference.Type.INSTANCE, NullValueDataType.INSTANCE);
     }
 
-    public MDBLobStorageMap(SessionLocal session) {
-        this.session = session;
-        this.database = session.getDatabase();
-
-        MDBTx tx = (MDBTx) session.getTransaction();
-        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
-        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
-        openRefMap(tx);
-        /* The stream store data map.
-         *
-         * Key: stream store block id (long).
-         * Value: data (byte[]).
-         */
-        MDBMap<Long, byte[]> dataMap = openLobDataMap(tx);
-        streamStore = new StreamStore(dataMap);
-        // garbage collection of the last blocks
-        if (!database.isReadOnly()) {
-            // don't re-use block ids, except at the very end
-            Long last = dataMap.lastKey();
-            if (last != null) {
-                streamStore.setNextKey(last + 1);
-            }
-            // find the latest lob ID
-            Long id1 = lobMap.lastKey();
-            Long id2 = tempLobMap.lastKey(); // just in case we had unclean shutdown
-            long next = 1;
-            if (id1 != null) {
-                next = id1 + 1;
-            }
-            if (id2 != null) {
-                next = Math.max(next, id2 + 1);
-            }
-            nextLobId.set(next);
-        }
-    }
-
     @Override
     public ValueBlob createBlob(InputStream in, long maxLength) {
         try {
@@ -159,6 +178,8 @@ public final class MDBLobStorageMap implements LobStorageInterface {
             throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
         } catch (IOException e) {
             throw DbException.convertIOException(e, null);
+        } finally {
+            IOUtils.closeSilently(in);
         }
     }
 
@@ -194,28 +215,32 @@ public final class MDBLobStorageMap implements LobStorageInterface {
             throw DbException.get(ErrorCode.OBJECT_CLOSED, e);
         } catch (IOException e) {
             throw DbException.convertIOException(e, null);
+        } finally {
+            IOUtils.closeSilently(reader);
         }
     }
 
     private ValueBlob createBlob(InputStream in) throws IOException {
-        byte[] streamStoreId;
-        try {
-            streamStoreId = streamStore.put(in);
-        } catch (Exception e) {
-            throw DataUtils.convertToIOException(e);
+        MDBTx tx = getBoundTx();
+        try (MDBStreamStore streamStore = openStreamStore(tx)) {
+            byte[] streamStoreId;
+            try {
+                streamStoreId = streamStore.put(in);
+            } catch (Exception e) {
+                throw DataUtils.convertToIOException(e);
+            }
+            long lobId = generateLobId();
+            long length = streamStore.length(streamStoreId);
+            final int tableId = LobStorageFrontend.TABLE_TEMP;
+            openTempLobMap(tx).put(lobId, streamStoreId);
+            BlobReference key = new BlobReference(streamStoreId, lobId);
+            openRefMap(tx).put(key, ValueNull.INSTANCE);
+            ValueBlob lob = new ValueBlob(new LobDataDatabase(database, tableId, lobId), length);
+            if (TRACE) {
+                trace("create " + tableId + "/" + lobId);
+            }
+            return lob;
         }
-        long lobId = generateLobId();
-        long length = streamStore.length(streamStoreId);
-        final int tableId = LobStorageFrontend.TABLE_TEMP;
-        MDBTx tx = (MDBTx) this.session.getTransaction();
-        openTempLobMap(tx).put(lobId, streamStoreId);
-        BlobReference key = new BlobReference(streamStoreId, lobId);
-        openRefMap(tx).put(key, ValueNull.INSTANCE);
-        ValueBlob lob = new ValueBlob(new LobDataDatabase(database, tableId, lobId), length);
-        if (TRACE) {
-            trace("create " + tableId + "/" + lobId);
-        }
-        return lob;
     }
 
     private long generateLobId() {
@@ -233,7 +258,7 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         final int type = old.getValueType();
         final long oldLobId = lobData.getLobId();
         long octetLength = old.octetLength();
-        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBTx tx = getBoundTx();
         MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
         MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
         // get source lob
@@ -266,49 +291,79 @@ public final class MDBLobStorageMap implements LobStorageInterface {
     }
 
     @Override
-    public InputStream getInputStream(long lobId, long byteCount)
-            throws IOException {
-        MDBTx tx = (MDBTx) this.session.getTransaction();
-        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
-        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
-        byte[] streamStoreId = tempLobMap.get(lobId);
-        if (streamStoreId == null) {
-            BlobMeta value = lobMap.get(lobId);
-            streamStoreId = value.streamStoreId;
+    public InputStream getInputStream(long lobId, long byteCount) throws IOException {
+        MDBTx tx = getTx();
+        boolean failed = true;
+        try {
+            MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+            MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+            byte[] streamStoreId = tempLobMap.get(lobId);
+            if (streamStoreId == null) {
+                BlobMeta value = lobMap.get(lobId);
+                streamStoreId = value.streamStoreId;
+            }
+            if (streamStoreId == null) {
+                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
+            }
+            MDBStreamStore streamStore = openStreamStore(tx);
+            try {
+                InputStream stream = streamStore.get(streamStoreId);
+                failed = false;
+                return stream;
+            } finally {
+                if (failed) {
+                    streamStore.close();
+                }
+            }
+        } finally {
+            if (failed && !tx.isBound()) {
+                tx.rollback();
+            }
         }
-        if (streamStoreId == null) {
-            throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
-        }
-        return streamStore.get(streamStoreId);
     }
 
     @Override
-    public InputStream getInputStream(long lobId, int tableId, long byteCount)
-            throws IOException {
-        MDBTx tx = (MDBTx) this.session.getTransaction();
-        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
-        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+    public InputStream getInputStream(long lobId, int tableId, long byteCount) throws IOException {
+        MDBTx tx = getTx();
+        boolean failed = true;
+        try {
+            MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+            MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
 
-        byte[] streamStoreId;
-        if (isTemporaryLob(tableId)) {
-            streamStoreId = tempLobMap.get(lobId);
-        } else {
-            BlobMeta value = lobMap.get(lobId);
-            streamStoreId = value.streamStoreId;
+            byte[] streamStoreId;
+            if (isTemporaryLob(tableId)) {
+                streamStoreId = tempLobMap.get(lobId);
+            } else {
+                BlobMeta value = lobMap.get(lobId);
+                streamStoreId = value.streamStoreId;
+            }
+            if (streamStoreId == null) {
+                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
+            }
+            MDBStreamStore streamStore = openStreamStore(tx);
+            try {
+                InputStream stream = streamStore.get(streamStoreId);
+                failed = false;
+                return stream;
+            } finally {
+                if (failed) {
+                    streamStore.close();
+                }
+            }
+        } finally {
+            if (failed && !tx.isBound()) {
+                tx.rollback();
+            }
         }
-        if (streamStoreId == null) {
-            throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
-        }
-        return streamStore.get(streamStoreId);
     }
 
     @Override
-    public void removeAllForTable(SessionLocal session, int tableId) {
+    public void removeAllForTable(int tableId) {
         if (this.database.getStore().isClosed()) {
             return;
         }
 
-        MDBTx tx = (MDBTx) session.getTransaction();
+        MDBTx tx = getBoundTx();
         if (isTemporaryLob(tableId)) {
             MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
             final Iterator<Long> iter = tempLobMap.keyIterator(0L);
@@ -356,7 +411,7 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         if (TRACE) {
             trace("remove " + tableId + "/" + lobId);
         }
-        MDBTx tx = (MDBTx) this.session.getTransaction();
+        MDBTx tx = getBoundTx();
         MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
         MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
         MDBMap<BlobReference,Value> refMap = openRefMap(tx);
@@ -396,7 +451,9 @@ public final class MDBLobStorageMap implements LobStorageInterface {
             if (TRACE) {
                 trace("  remove stream " + StringUtils.convertBytesToHex(streamStoreId));
             }
-            streamStore.remove(streamStoreId);
+            try (MDBStreamStore streamStore = openStreamStore(tx)) {
+                streamStore.remove(streamStoreId);
+            }
         }
     }
 
@@ -410,6 +467,60 @@ public final class MDBLobStorageMap implements LobStorageInterface {
         System.out.println("[" + Thread.currentThread().getName() + "] LOB " + op);
     }
 
+    @Override
+    public boolean isBound(SessionLocal session) {
+        return session == getBoundSession(false);
+    }
+
+    @Override
+    public void bindSession(SessionLocal session) {
+        this.session.set(session);
+    }
+
+    @Override
+    public void unbindSession(SessionLocal session) {
+        if (this.session.get() == session) {
+            this.session.remove();
+        }
+    }
+
+    private SessionLocal getBoundSession(boolean check) {
+        SessionLocal session = this.session.get();
+        if (check && session == null) {
+            String s = "No thread bound session";
+            throw DbException.getInternalError(s);
+        }
+        return session;
+    }
+
+    MDBTx getTx() {
+        MDBTx tx = getBoundTx(false);
+        if (tx == null) {
+            return beginReadonly();
+        } else {
+            return tx;
+        }
+    }
+
+    MDBTx beginReadonly() {
+        MDBStoreEngine storeEngine = (MDBStoreEngine) this.database.getStore();
+        return storeEngine.getTransactionStore().begin(true);
+    }
+
+    MDBTx getBoundTx() {
+        return getBoundTx(true);
+    }
+
+    MDBTx getBoundTx(boolean check) {
+        SessionLocal session = getBoundSession(check);
+        if (session == null) {
+            return null;
+        } else {
+            MDBTx tx = (MDBTx) session.getTransaction();
+            tx.setBound(true);
+            return tx;
+        }
+    }
 
     public static final class BlobReference implements Comparable<BlobReference>
     {

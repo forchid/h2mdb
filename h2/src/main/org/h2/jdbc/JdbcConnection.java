@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.h2.api.ErrorCode;
@@ -39,15 +40,17 @@ import org.h2.command.CommandInterface;
 import org.h2.engine.CastDataProvider;
 import org.h2.engine.ConnectionInfo;
 import org.h2.engine.Constants;
-import org.h2.engine.IsolationLevel;
 import org.h2.engine.Mode;
 import org.h2.engine.Session;
 import org.h2.engine.Session.StaticSettings;
-import org.h2.engine.SessionRemote;
 import org.h2.engine.SysProperties;
+import org.h2.engine.SessionLocal;
+import org.h2.engine.SessionRemote;
+import org.h2.engine.IsolationLevel;
 import org.h2.message.DbException;
 import org.h2.message.TraceObject;
 import org.h2.result.ResultInterface;
+import org.h2.store.LobStorageInterface;
 import org.h2.util.CloseWatcher;
 import org.h2.util.TimeZoneProvider;
 import org.h2.value.CompareMode;
@@ -1769,14 +1772,45 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
      *            end of file is read)
      * @return the value
      */
-    Value createClob(Reader x, long length) {
+    Value createClob(Reader x, long length) throws SQLException {
         if (x == null) {
             return ValueNull.INSTANCE;
         }
+        long maxLength;
         if (length <= 0) {
-            length = -1;
+            maxLength = -1;
+        } else {
+            maxLength = length;
         }
-        return session.addTemporaryLob(session.getDataHandler().getLobStorage().createClob(x, length));
+        return createLob(lobStorage ->
+                session.addTemporaryLob(lobStorage.createClob(x, maxLength)));
+    }
+
+    private Value createLob(Function<LobStorageInterface, Value> doCreate) throws SQLException {
+        LobStorageInterface lobStorage = this.session.getDataHandler().getLobStorage();
+        if (this.session instanceof SessionLocal) {
+            SessionLocal local = (SessionLocal) this.session;
+            boolean bindOk = local.tryBindLobStorage();
+            try {
+                Value v = doCreate.apply(lobStorage);
+                if (getAutoCommit()) {
+                    boolean failed = true;
+                    try {
+                        commit();
+                        failed = false;
+                    } finally {
+                        if (failed) rollback();
+                    }
+                }
+                return v;
+            } finally {
+                if (bindOk) {
+                    local.unbindLobStorage();
+                }
+            }
+        } else {
+            return doCreate.apply(lobStorage);
+        }
     }
 
     /**
@@ -1787,14 +1821,18 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
      *            end of file is read)
      * @return the value
      */
-    Value createBlob(InputStream x, long length) {
+    Value createBlob(InputStream x, long length) throws SQLException {
         if (x == null) {
             return ValueNull.INSTANCE;
         }
+        long maxLength;
         if (length <= 0) {
-            length = -1;
+            maxLength = -1;
+        } else {
+            maxLength = length;
         }
-        return session.addTemporaryLob(session.getDataHandler().getLobStorage().createBlob(x, length));
+        return createLob(lobStorage ->
+                session.addTemporaryLob(lobStorage.createBlob(x, maxLength)));
     }
 
     /**

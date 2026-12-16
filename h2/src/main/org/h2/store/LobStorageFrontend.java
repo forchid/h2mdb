@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 
-import org.h2.engine.SessionLocal;
 import org.h2.engine.SessionRemote;
 import org.h2.value.ValueBlob;
 import org.h2.value.ValueClob;
@@ -72,7 +71,7 @@ public class LobStorageFrontend implements LobStorageInterface {
     }
 
     @Override
-    public void removeAllForTable(SessionLocal session, int tableId) {
+    public void removeAllForTable(int tableId) {
         throw new UnsupportedOperationException();
     }
 

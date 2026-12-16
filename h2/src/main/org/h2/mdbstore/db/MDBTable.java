@@ -342,7 +342,7 @@ public class MDBTable extends StoreTable {
 
     @Override
     public void unlock(SessionLocal s) {
-        if (super.database != null && isLockedExclusivelyBy(s)) {
+        if (super.database != null && this.lockExclusiveSession == s) {
             this.lockExclusiveSession = null;
         }
     }
@@ -376,7 +376,7 @@ public class MDBTable extends StoreTable {
     public void removeChildrenAndResources(SessionLocal session) {
         if (this.containsLargeObject) {
             truncate(session);
-            super.database.getLobStorage().removeAllForTable(session, getId());
+            super.database.getLobStorage().removeAllForTable(getId());
             super.database.lockMeta(session);
         }
         super.database.getStore().removeTable(this);

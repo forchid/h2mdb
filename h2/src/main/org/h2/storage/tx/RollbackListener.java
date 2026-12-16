@@ -7,7 +7,6 @@
 package org.h2.storage.tx;
 
 import org.h2.storage.StoreMap;
-import org.h2.value.VersionedValue;
 
 /**
  * This listener can be registered with the transaction to be notified of
@@ -28,7 +27,6 @@ public interface RollbackListener {
      * @param existingValue value in the map (null if delete is rolled back)
      * @param restoredValue value to be restored (null if add is rolled back)
      */
-    void onRollback(StoreMap<Object, VersionedValue<Object>> map, Object key,
-                    VersionedValue<Object> existingValue, VersionedValue<Object> restoredValue);
+    void onRollback(StoreMap<?, ?> map, Object key, Object existingValue, Object restoredValue);
 
 }

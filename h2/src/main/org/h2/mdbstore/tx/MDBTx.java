@@ -70,15 +70,13 @@ public class MDBTx implements Tx {
      */
     private final AtomicInteger state = new AtomicInteger(STATUS_CLOSED);
 
+    // Whether this tx is thread bound or not
+    private volatile boolean bound;
+
     /**
      * Transaction name.
      */
     private String name;
-
-    /**
-     * Indicates whether this transaction was prepared.
-     */
-    boolean prepared;
 
     /**
      * How long to wait for blocking transaction to commit or rollback.
@@ -113,6 +111,18 @@ public class MDBTx implements Tx {
         return this.txEngine.convertLmdbException(e);
     }
 
+    public void setBound(boolean b) {
+        this.bound = b;
+    }
+
+    /**
+     * Whether is this tx is thread bound or not.
+     * @return true if the tx is thread bound, otherwise false
+     */
+    public boolean isBound() {
+        return this.bound;
+    }
+
     @Override
     public boolean isReadOnly() {
         return this.mdbSession.isReadOnly();
@@ -120,16 +130,19 @@ public class MDBTx implements Tx {
 
     @Override
     public void prepare() {
-        setStatus(STATUS_PREPARED);
-        this.prepared = true;
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public void commit() {
         assert !this.txEngine.isTransactionClosed(this.transactionId);
         setStatus(STATUS_COMMITTED);
-        this.mdbSession.commit();
+        this.txEngine.commit(this);
         close(null);
+    }
+
+    void doCommit() {
+        this.mdbSession.commit();
     }
 
     @Override
@@ -319,6 +332,7 @@ public class MDBTx implements Tx {
     void doClose() {
         this.transactionMaps.clear();
         setStatus(STATUS_CLOSED);
+        this.mdbSession.close();
     }
 
     /**
@@ -418,6 +432,14 @@ public class MDBTx implements Tx {
 
     public Set<String> getMapNames() {
         return this.mdbSession.getMapNames();
+    }
+
+    @Override
+    public String toString() {
+        return "MDBTx#" + this.transactionId +
+                "(status " + STATUS_NAMES[getStatus()] +
+                ", readOnly " + this.isReadOnly() +
+                ", "+ this.mdbSession + ")" ;
     }
 
 }

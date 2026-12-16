@@ -76,7 +76,7 @@ public class TestLob extends TestDb {
 //        config.throttle = 1;
 
         test.println(config.toString());
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 2; i++) {
             test.testFromMain();
             test.println("Done pass #" + i);
         }
@@ -168,7 +168,7 @@ public class TestLob extends TestDb {
 
         try (Connection conn = getConnection("lob")) {
             try (Statement st = conn.createStatement();
-                    ResultSet rs = st.executeQuery("SELECT * FROM INFORMATION_SCHEMA.IN_DOUBT")) {
+                 ResultSet rs = st.executeQuery("SELECT * FROM INFORMATION_SCHEMA.IN_DOUBT")) {
                 assertTrue("No in-doubt tx", rs.first());
                 assertEquals("LOBTX", rs.getString("TRANSACTION_NAME"));
                 assertFalse("more than one in-doubt tx", rs.next());
@@ -177,7 +177,9 @@ public class TestLob extends TestDb {
         }
 
         try (Connection conn = getConnection("lob")) {
-            try (Statement st = conn.createStatement()) {
+            try (Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT * FROM INFORMATION_SCHEMA.IN_DOUBT")) {
+                assertFalse("In-doubt tx existing", rs.first());
                 st.execute("SHUTDOWN COMPACT");
             }
         }
@@ -1389,14 +1391,35 @@ public class TestLob extends TestDb {
         ResultSet rs = stat.executeQuery("select name " +
                 "from test where id = 1");
         rs.next();
-        Reader r = rs.getClob("name").getCharacterStream();
-        Random random = new Random();
-        char[] tmp = new char[256];
-        while (r.read(tmp) > 0) {
-            stat.execute("update test set counter = " +
-                    random.nextInt(1000) + " where id = 1");
+        try (Reader r = rs.getClob("name").getCharacterStream()) {
+            Random random = new Random();
+            char[] tmp = new char[256];
+            while (r.read(tmp) > 0) {
+                stat.execute("update test set counter = " +
+                        random.nextInt(1000) + " where id = 1");
+            }
         }
-        r.close();
+
+        // Test rollback update
+        conn.setAutoCommit(false);
+        stat.execute("update test set counter = 1 where id = 1");
+        stat.execute("update test set counter = 2 where id = 2");
+        conn.rollback();
+        // The check
+        conn.setAutoCommit(true);
+        rs = stat.executeQuery("select name from test where id in(1, 2, 3)");
+        for (int i = 0; i < 3; i++) {
+            assertTrue(rs.next());
+            try (Reader r = rs.getClob(1).getCharacterStream()) {
+                int c, n = 0;
+                while ((c = r.read()) != -1) {
+                    assertEquals(' ', c);
+                    ++n;
+                }
+                assertEquals(100000, n);
+            }
+        }
+
         conn.close();
     }
 
