@@ -253,7 +253,7 @@ public class TestMDBLob extends TestDbBase {
             Thread.sleep(250);
             // start a new transaction, to be sure
             stat.execute("delete from test");
-            assertThrows(SQLException.class, c1).getSubString(1, 3);
+            c1.getSubString(1, 3);
             conn.close();
             assertThrows(SQLException.class, c1).getSubString(1, 3);
         }

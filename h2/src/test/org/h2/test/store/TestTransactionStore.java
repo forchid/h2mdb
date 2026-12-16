@@ -46,7 +46,9 @@ public class TestTransactionStore extends TestBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        //test.config.memory = true;
+        test.testFromMain();
     }
 
     @Override
@@ -180,8 +182,14 @@ public class TestTransactionStore extends TestBase {
     }
 
     private void testConcurrentAdd() {
+        if (!config.memory) {
+            return;
+        }
+
+        String fileName = getBaseDir() + "/testConcurrentAdd.h3";
+        FileUtils.delete(fileName);
         for (int times = 0; times < 10; times++) {
-            try (MVStore s = MVStore.open(null)) {
+            try (MVStore s = MVStore.open(fileName)) {
                 TransactionStore ts = new TransactionStore(s);
                 ts.init();
 
@@ -205,7 +213,7 @@ public class TestTransactionStore extends TestBase {
                 };
 
                 List<Task> tasks = new ArrayList<>();
-                for (int j = 0; j < 4; j++) {
+                for (int j = 0; j < 10; j++) {
                     Task task = new Task() {
 
                         @Override
