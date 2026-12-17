@@ -16,7 +16,7 @@ import org.h2.mvstore.type.DataType;
 /**
  * A custom map returning the keys and values 1 .. 10.
  */
-public class SeqMap extends MDBMap<Long, Long> {
+public class SeqMap extends MDBMap.DefaultMap<Long, Long> {
 
     /**
      * The minimum value.

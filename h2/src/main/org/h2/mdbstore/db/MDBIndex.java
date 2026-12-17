@@ -48,6 +48,13 @@ public abstract class MDBIndex<K,V> extends Index {
         return tx.openMap(getMapName());
     }
 
+    protected <M extends MDBMap<K, V>> MDBMap<K, V> getMap(SessionLocal session,
+                                                           MDBMap.MapBuilder<M, K, V> builder) {
+        // Ensure that a transaction is existing.
+        MDBTx tx = (MDBTx)session.getTransaction();
+        return tx.openMap(getMapName(), builder);
+    }
+
     @Override
     public boolean needRebuild() {
         return true;

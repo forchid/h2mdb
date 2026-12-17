@@ -7,6 +7,7 @@ package org.h2.mdbstore.rtree;
 
 import org.h2.mdbstore.MDBCursor;
 import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBStore;
 import org.h2.mvstore.rtree.Spatial;
 import org.h2.mvstore.rtree.SpatialDataType;
 import org.h2.mvstore.type.DataType;
@@ -19,35 +20,16 @@ import java.util.Map;
  *
  * @param <V> the value class
  */
-public class MDBRTreeMap<V> extends MDBMap<Spatial, V> {
+public class MDBRTreeMap<V> extends MDBMap.FilterMap<Spatial, V> {
 
     /**
      * The spatial key type.
      */
     private final SpatialDataType keyType;
-    private final MDBMap<Spatial, V> base;
-
-    public MDBRTreeMap(Map<String, Object> config, SpatialDataType keyType, DataType<V> valueType) {
-        super(config, keyType, valueType);
-        this.keyType = keyType;
-        this.base = null;
-    }
 
     public MDBRTreeMap(MDBMap<Spatial, V> base) {
         super(base);
-        this.base = base;
         this.keyType = (SpatialDataType)base.getKeyType();
-    }
-
-    private MDBRTreeMap(MDBRTreeMap<V> source) {
-        super(source);
-        this.keyType = source.keyType;
-        this.base = null;
-    }
-
-    @Override
-    public MDBRTreeMap<V> cloneIt() {
-        return new MDBRTreeMap<>(this);
     }
 
     /**
@@ -80,18 +62,6 @@ public class MDBRTreeMap<V> extends MDBMap<Spatial, V> {
      */
     public void add(Spatial key, V value) {
         super.put(key, value);
-    }
-
-    @Override
-    public void setVolatile(boolean isVolatile) {
-        if (this.base == null) super.setVolatile(isVolatile);
-        else this.base.setVolatile(isVolatile);
-    }
-
-    @Override
-    public boolean isVolatile() {
-        if (this.base == null) return super.isVolatile();
-        else return this.base.isVolatile();
     }
 
     /**
@@ -262,9 +232,14 @@ public class MDBRTreeMap<V> extends MDBMap<Spatial, V> {
         }
 
         @Override
-        public MDBRTreeMap<V> create(Map<String, Object> config) {
-            return new MDBRTreeMap<>(config, (SpatialDataType)getKeyType(), getValueType());
+        protected MDBRTreeMap<V> create(Map<String, Object> config) {
+            MDBMap<Spatial, V> base = new MDBMap.Builder<Spatial, V>()
+                    .keyType(getKeyType())
+                    .valueType(getValueType())
+                    .create((MDBStore)config.get("store"), config);
+            return new MDBRTreeMap<>(base);
         }
+
     }
 
 }

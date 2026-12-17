@@ -58,10 +58,11 @@ public class TestMDBSpatial extends TestDbBase {
     }
 
     private void testSpatial() throws SQLException {
-        testBug1();/*
+        testBug1();
         testSpatialValues();
         testOverlap();
         testNotOverlap();
+
         testPersistentSpatialIndex();
         testSpatialIndexQueryMultipleTable();
         testIndexTransaction();
@@ -86,7 +87,7 @@ public class TestMDBSpatial extends TestDbBase {
         testNullableGeometryUpdate();
         testIndexUpdateNullGeometry();
         testInsertNull();
-        testSpatialIndexWithOrder();*/
+        testSpatialIndexWithOrder();
     }
 
     private void testBug1() throws SQLException {
@@ -110,43 +111,57 @@ public class TestMDBSpatial extends TestDbBase {
 
     private void testSpatialValues() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
 
-        stat.execute("create memory table test" +
-                "(id int primary key, polygon geometry)");
-        stat.execute("insert into test values(1, " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
-        ResultSet rs = stat.executeQuery("select * from test");
-        assertTrue(rs.next());
-        assertEquals(1, rs.getInt(1));
-        assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getString(2));
-        GeometryFactory f = new GeometryFactory();
-        Polygon polygon = f.createPolygon(new Coordinate[] {
-                new Coordinate(1, 1),
-                new Coordinate(1, 2),
-                new Coordinate(2, 2),
-                new Coordinate(1, 1) });
-        assertTrue(polygon.equals(rs.getObject(2)));
-        rs.close();
-        rs = stat.executeQuery("select id, cast(polygon as varchar) from test");
-        assertTrue(rs.next());
-        assertEquals(1, rs.getInt(1));
-        assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getObject(2));
-        assertTrue(polygon.equals(rs.getObject(2, Geometry.class)));
-        rs.close();
+            stat.execute("create memory table test" +
+                    "(id int primary key, polygon geometry)");
+            stat.execute("insert into test values(1, " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
+            ResultSet rs = stat.executeQuery("select * from test");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getString(2));
+            GeometryFactory f = new GeometryFactory();
+            Polygon polygon = f.createPolygon(new Coordinate[]{
+                    new Coordinate(1, 1),
+                    new Coordinate(1, 2),
+                    new Coordinate(2, 2),
+                    new Coordinate(1, 1)});
+            assertTrue(polygon.equals(rs.getObject(2)));
+            rs.close();
+            rs = stat.executeQuery("select id, cast(polygon as varchar) from test");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getObject(2));
+            assertTrue(polygon.equals(rs.getObject(2, Geometry.class)));
+            rs.close();
 
-        rs = stat.executeQuery("select * from test where polygon = " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
-        assertTrue(rs.next());
-        assertEquals(1, rs.getInt(1));
-        stat.executeQuery("select * from test where polygon > " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
-        stat.executeQuery("select * from test where polygon < " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            rs = stat.executeQuery("select * from test where polygon = " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            rs = stat.executeQuery("select * from test where polygon > " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            assertFalse(rs.next());
+            rs = stat.executeQuery("select * from test where polygon < " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            assertFalse(rs.next());
 
-        stat.execute("drop table test");
-        conn.close();
+            rs = stat.executeQuery("select * from test where polygon >= " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getString(2));
+
+            rs = stat.executeQuery("select * from test where polygon <= " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getString(2));
+
+            stat.execute("drop table test");
+        }
         deleteDb("spatial");
     }
 
@@ -198,10 +213,12 @@ public class TestMDBSpatial extends TestDbBase {
                     "where poly && 'POINT (1.5 1.5)'::Geometry");
             assertTrue(rs.next());
             assertEquals(1, rs.getInt("id"));
+            assertEquals("POLYGON ((1 1, 1 2, 2 2, 1 1))", rs.getString("poly"));
             assertFalse(rs.next());
             stat.execute("drop table test");
         }
     }
+
     private void testPersistentSpatialIndex() throws SQLException {
         deleteDb("spatial");
         try (Connection conn = getConnection(URL)) {
@@ -411,59 +428,59 @@ public class TestMDBSpatial extends TestDbBase {
      */
     private void testMemorySpatialIndex() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
 
-        stat.execute("create memory table test(id int primary key, polygon geometry)");
-        stat.execute("create spatial index idx_test_polygon on test(polygon)");
-        stat.execute("insert into test values(1, 'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
-        stat.execute("insert into test values(2, null)");
-        ResultSet rs;
+            stat.execute("create memory table test(id int primary key, polygon geometry)");
+            stat.execute("create spatial index idx_test_polygon on test(polygon)");
+            stat.execute("insert into test values(1, 'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
+            stat.execute("insert into test values(2, null)");
+            ResultSet rs;
 
-        // an query that can not possibly return a result
-        rs = stat.executeQuery("select * from test " +
-                "where polygon && 'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry " +
-                "and polygon && 'POLYGON ((10 10, 10 20, 20 20, 10 10))'::Geometry");
-        assertFalse(rs.next());
+            // A query that can not possibly return a result
+            rs = stat.executeQuery("select * from test " +
+                    "where polygon && 'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry " +
+                    "and polygon && 'POLYGON ((10 10, 10 20, 20 20, 10 10))'::Geometry");
+            assertFalse(rs.next());
 
-        rs = stat.executeQuery(
-                "explain select * from test " +
-                "where polygon && 'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
-        rs.next();
-        assertContains(rs.getString(1), "/* PUBLIC.IDX_TEST_POLYGON: POLYGON &&");
+            rs = stat.executeQuery(
+                    "explain select * from test " +
+                            "where polygon && 'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
+            rs.next();
+            assertContains(rs.getString(1), "/* PUBLIC.IDX_TEST_POLYGON: POLYGON &&");
 
-        // TODO equality should probably also use the spatial index
-        // rs = stat.executeQuery("explain select * from test " +
-        //         "where polygon = 'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
-        // rs.next();
-        // assertContains(rs.getString(1),
-        //         "/* PUBLIC.IDX_TEST_POLYGON: POLYGON =");
+            // TODO equality should probably also use the spatial index
+            // rs = stat.executeQuery("explain select * from test " +
+            //         "where polygon = 'POLYGON ((1 1, 1 2, 2 2, 1 1))'");
+            // rs.next();
+            // assertContains(rs.getString(1),
+            //         "/* PUBLIC.IDX_TEST_POLYGON: POLYGON =");
 
-        // these queries actually have no meaning in the context of a spatial
-        // index, but
-        // check them anyhow
-        stat.executeQuery("select * from test where polygon > " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
-        stat.executeQuery("select * from test where polygon < " +
-                "'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
+            // these queries actually have no meaning in the context of a spatial
+            // index, but
+            // check them anyhow
+            stat.executeQuery("select * from test where polygon > " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
+            stat.executeQuery("select * from test where polygon < " +
+                    "'POLYGON ((1 1, 1 2, 2 2, 1 1))'::Geometry");
 
-        rs = stat.executeQuery(
-                "select * from test " +
-                "where intersects(polygon, 'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
-        assertTrue(rs.next());
+            rs = stat.executeQuery(
+                    "select * from test " +
+                            "where intersects(polygon, 'POLYGON ((1 1, 1 2, 2 2, 1 1))')");
+            assertTrue(rs.next());
 
-        rs = stat.executeQuery(
-                "select * from test " +
-                "where intersects(polygon, 'POINT (1 1)')");
-        assertTrue(rs.next());
+            rs = stat.executeQuery(
+                    "select * from test " +
+                            "where intersects(polygon, 'POINT (1 1)')");
+            assertTrue(rs.next());
 
-        rs = stat.executeQuery(
-                "select * from test " +
-                "where intersects(polygon, 'POINT (0 0)')");
-        assertFalse(rs.next());
+            rs = stat.executeQuery(
+                    "select * from test " +
+                            "where intersects(polygon, 'POINT (0 0)')");
+            assertFalse(rs.next());
 
-        stat.execute("drop table test");
-        conn.close();
+            stat.execute("drop table test");
+        }
         deleteDb("spatial");
     }
 
@@ -630,14 +647,14 @@ public class TestMDBSpatial extends TestDbBase {
      */
     private void testValueConversion() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
-        stat.execute("CREATE ALIAS OBJ_STRING FOR '" + TestMDBSpatial.class.getName() + ".getObjectString'");
-        ResultSet rs = stat.executeQuery(
-                "select OBJ_STRING('POINT( 15 25 )'::geometry)");
-        assertTrue(rs.next());
-        assertEquals("POINT (15 25)", rs.getString(1));
-        conn.close();
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
+            stat.execute("CREATE ALIAS OBJ_STRING FOR '" + TestMDBSpatial.class.getName() + ".getObjectString'");
+            ResultSet rs = stat.executeQuery(
+                    "select OBJ_STRING('POINT( 15 25 )'::geometry)");
+            assertTrue(rs.next());
+            assertEquals("POINT (15 25)", rs.getString(1));
+        }
         deleteDb("spatial");
     }
 
@@ -901,65 +918,69 @@ public class TestMDBSpatial extends TestDbBase {
     private void testNullableGeometry() throws SQLException {
         deleteDb("spatial");
         Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
+        try {
+            Statement stat = conn.createStatement();
 
-        stat.execute("create memory table test"
-                + "(id int primary key, the_geom geometry)");
-        stat.execute("create spatial index on test(the_geom)");
-        stat.execute("insert into test values(1, null)");
-        stat.execute("insert into test values(2, null)");
-        stat.execute("delete from test where the_geom is null");
-        stat.execute("insert into test values(1, null)");
-        stat.execute("insert into test values(2, null)");
-        stat.execute("insert into test values(3, " +
-                "'POLYGON ((1000 2000, 1000 3000, 2000 3000, 1000 2000))')");
-        stat.execute("insert into test values(4, null)");
-        stat.execute("insert into test values(5, null)");
-        stat.execute("insert into test values(6, " +
-                "'POLYGON ((1000 3000, 1000 4000, 2000 4000, 1000 3000))')");
+            stat.execute("create memory table test"
+                    + "(id int primary key, the_geom geometry)");
+            stat.execute("create spatial index on test(the_geom)");
+            stat.execute("insert into test values(1, null)");
+            stat.execute("insert into test values(2, null)");
+            stat.execute("delete from test where the_geom is null");
+            stat.execute("insert into test values(1, null)");
+            stat.execute("insert into test values(2, null)");
+            stat.execute("insert into test values(3, " +
+                    "'POLYGON ((1000 2000, 1000 3000, 2000 3000, 1000 2000))')");
+            stat.execute("insert into test values(4, null)");
+            stat.execute("insert into test values(5, null)");
+            stat.execute("insert into test values(6, " +
+                    "'POLYGON ((1000 3000, 1000 4000, 2000 4000, 1000 3000))')");
 
-        ResultSet rs = stat.executeQuery("select * from test");
-        int count = 0;
-        while (rs.next()) {
-            count++;
-            int id = rs.getInt(1);
-            if (id == 3 || id == 6) {
-                assertNotNull(rs.getObject(2));
-            } else {
+            ResultSet rs = stat.executeQuery("select * from test");
+            int count = 0;
+            while (rs.next()) {
+                count++;
+                int id = rs.getInt(1);
+                if (id == 3 || id == 6) {
+                    assertNotNull(rs.getObject(2));
+                } else {
+                    assertNull(rs.getObject(2));
+                }
+            }
+            assertEquals(6, count);
+
+            rs = stat.executeQuery("select * from test where the_geom is null");
+            count = 0;
+            while (rs.next()) {
+                count++;
                 assertNull(rs.getObject(2));
             }
-        }
-        assertEquals(6, count);
+            assertEquals(4, count);
 
-        rs = stat.executeQuery("select * from test where the_geom is null");
-        count = 0;
-        while (rs.next()) {
-            count++;
-            assertNull(rs.getObject(2));
-        }
-        assertEquals(4, count);
+            rs = stat.executeQuery("select * from test where the_geom is not null");
+            count = 0;
+            while (rs.next()) {
+                count++;
+                assertNotNull(rs.getObject(2));
+            }
+            assertEquals(2, count);
 
-        rs = stat.executeQuery("select * from test where the_geom is not null");
-        count = 0;
-        while (rs.next()) {
-            count++;
-            assertNotNull(rs.getObject(2));
-        }
-        assertEquals(2, count);
+            rs = stat.executeQuery(
+                    "select * from test " +
+                            "where intersects(the_geom, " +
+                            "'POLYGON ((1000 1000, 1000 2000, 2000 2000, 1000 1000))')");
 
-        rs = stat.executeQuery(
-                "select * from test " +
-                "where intersects(the_geom, " +
-                "'POLYGON ((1000 1000, 1000 2000, 2000 2000, 1000 1000))')");
-
-        conn.close();
-        if (!config.memory) {
-            conn = getConnection(URL);
-            stat = conn.createStatement();
-            rs = stat.executeQuery("select * from test");
-            assertTrue(rs.next());
-            assertEquals(1, rs.getInt(1));
-            assertNull(rs.getObject(2));
+            conn.close();
+            if (!config.memory) {
+                conn = getConnection(URL);
+                stat = conn.createStatement();
+                rs = stat.executeQuery("select * from test");
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1));
+                assertNull(rs.getObject(2));
+                conn.close();
+            }
+        } finally {
             conn.close();
         }
         deleteDb("spatial");
@@ -968,104 +989,107 @@ public class TestMDBSpatial extends TestDbBase {
     private void testNullableGeometryDelete() throws SQLException {
         deleteDb("spatial");
         Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
-        stat.execute("create memory table test"
-                + "(id int primary key, the_geom geometry)");
-        stat.execute("create spatial index on test(the_geom)");
-        stat.execute("insert into test values(1, null)");
-        stat.execute("insert into test values(2, null)");
-        stat.execute("insert into test values(3, null)");
-        ResultSet rs = stat.executeQuery("select * from test order by id");
-        while (rs.next()) {
-            assertNull(rs.getObject(2));
+        try {
+            Statement stat = conn.createStatement();
+            stat.execute("create memory table test"
+                    + "(id int primary key, the_geom geometry)");
+            stat.execute("create spatial index on test(the_geom)");
+            stat.execute("insert into test values(1, null)");
+            stat.execute("insert into test values(2, null)");
+            stat.execute("insert into test values(3, null)");
+            ResultSet rs = stat.executeQuery("select * from test order by id");
+            while (rs.next()) {
+                assertNull(rs.getObject(2));
+            }
+            stat.execute("delete from test where id = 1");
+            stat.execute("delete from test where id = 2");
+            stat.execute("delete from test where id = 3");
+            stat.execute("insert into test values(4, null)");
+            stat.execute("insert into test values(5, null)");
+            stat.execute("insert into test values(6, null)");
+            stat.execute("delete from test where id = 4");
+            stat.execute("delete from test where id = 5");
+            stat.execute("delete from test where id = 6");
+        } finally {
+            conn.close();
         }
-        stat.execute("delete from test where id = 1");
-        stat.execute("delete from test where id = 2");
-        stat.execute("delete from test where id = 3");
-        stat.execute("insert into test values(4, null)");
-        stat.execute("insert into test values(5, null)");
-        stat.execute("insert into test values(6, null)");
-        stat.execute("delete from test where id = 4");
-        stat.execute("delete from test where id = 5");
-        stat.execute("delete from test where id = 6");
-        conn.close();
         deleteDb("spatial");
     }
 
     private void testNullableGeometryInsert() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
-        stat.execute("create memory table test"
-                + "(id identity, the_geom geometry)");
-        stat.execute("create spatial index on test(the_geom)");
-        for (int i = 0; i < 1000; i++) {
-            stat.execute("insert into test(the_geom) values null");
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
+            stat.execute("create memory table test"
+                    + "(id identity, the_geom geometry)");
+            stat.execute("create spatial index on test(the_geom)");
+            for (int i = 0; i < 1000; i++) {
+                stat.execute("insert into test(the_geom) values null");
+            }
+            ResultSet rs = stat.executeQuery("select * from test");
+            while (rs.next()) {
+                assertNull(rs.getObject(2));
+            }
         }
-        ResultSet rs = stat.executeQuery("select * from test");
-        while (rs.next()) {
-            assertNull(rs.getObject(2));
-        }
-        conn.close();
         deleteDb("spatial");
     }
 
     private void testNullableGeometryUpdate() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
-        stat.execute("create memory table test"
-                + "(id int primary key, the_geom geometry, description varchar2(32))");
-        stat.execute("create spatial index on test(the_geom)");
-        for (int i = 0; i < 1000; i++) {
-            stat.execute("insert into test values("+ (i + 1) +", null, null)");
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
+            stat.execute("create memory table test"
+                    + "(id int primary key, the_geom geometry, description varchar2(32))");
+            stat.execute("create spatial index on test(the_geom)");
+            for (int i = 0; i < 1000; i++) {
+                stat.execute("insert into test values(" + (i + 1) + ", null, null)");
+            }
+            ResultSet rs = stat.executeQuery("select * from test");
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1));
+            assertNull(rs.getObject(2));
+            stat.execute("update test set description='DESCRIPTION' where id = 1");
+            stat.execute("update test set description='DESCRIPTION' where id = 2");
+            stat.execute("update test set description='DESCRIPTION' where id = 3");
         }
-        ResultSet rs = stat.executeQuery("select * from test");
-        assertTrue(rs.next());
-        assertEquals(1, rs.getInt(1));
-        assertNull(rs.getObject(2));
-        stat.execute("update test set description='DESCRIPTION' where id = 1");
-        stat.execute("update test set description='DESCRIPTION' where id = 2");
-        stat.execute("update test set description='DESCRIPTION' where id = 3");
-        conn.close();
         deleteDb("spatial");
     }
 
     private void testIndexUpdateNullGeometry() throws SQLException {
         deleteDb("spatial");
-        Connection conn = getConnection(URL);
-        Statement stat = conn.createStatement();
-        stat.execute("drop table if exists DUMMY_11;");
-        stat.execute("CREATE TABLE PUBLIC.DUMMY_11 (fid serial,  GEOM GEOMETRY);");
-        stat.execute("CREATE SPATIAL INDEX PUBLIC_DUMMY_11_SPATIAL_INDEX on" +
-                " PUBLIC.DUMMY_11(GEOM);");
-        stat.execute("insert into PUBLIC.DUMMY_11(geom) values(null);");
-        stat.execute("update PUBLIC.DUMMY_11 set geom =" +
-                " 'POLYGON ((1 1, 5 1, 5 5, 1 5, 1 1))';");
-        ResultSet rs = stat.executeQuery("select fid, GEOM from DUMMY_11 " +
-                "where  GEOM && " +
-                "'POLYGON" +
-                "((1 1,5 1,5 5,1 5,1 1))';");
-        try {
-            assertTrue(rs.next());
-            assertEquals("POLYGON ((1 1, 5 1, 5 5, 1 5, 1 1))", rs.getString(2));
-        } finally {
-            rs.close();
-        }
-        // Update again the geometry elsewhere
-        stat.execute("update PUBLIC.DUMMY_11 set geom =" +
-                " 'POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))';");
+        try (Connection conn = getConnection(URL)) {
+            Statement stat = conn.createStatement();
+            stat.execute("drop table if exists DUMMY_11;");
+            stat.execute("CREATE TABLE PUBLIC.DUMMY_11 (fid serial,  GEOM GEOMETRY);");
+            stat.execute("CREATE SPATIAL INDEX PUBLIC_DUMMY_11_SPATIAL_INDEX on" +
+                    " PUBLIC.DUMMY_11(GEOM);");
+            stat.execute("insert into PUBLIC.DUMMY_11(geom) values(null);");
+            stat.execute("update PUBLIC.DUMMY_11 set geom =" +
+                    " 'POLYGON ((1 1, 5 1, 5 5, 1 5, 1 1))';");
+            ResultSet rs = stat.executeQuery("select fid, GEOM from DUMMY_11 " +
+                    "where  GEOM && " +
+                    "'POLYGON" +
+                    "((1 1,5 1,5 5,1 5,1 1))';");
+            try {
+                assertTrue(rs.next());
+                assertEquals("POLYGON ((1 1, 5 1, 5 5, 1 5, 1 1))", rs.getString(2));
+            } finally {
+                rs.close();
+            }
+            // Update again the geometry elsewhere
+            stat.execute("update PUBLIC.DUMMY_11 set geom =" +
+                    " 'POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))';");
 
-        rs = stat.executeQuery("select fid, GEOM from DUMMY_11 " +
-                "where  GEOM && " +
-                "'POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))';");
-        try {
-            assertTrue(rs.next());
-            assertEquals("POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))", rs.getString(2));
-        } finally {
-            rs.close();
+            rs = stat.executeQuery("select fid, GEOM from DUMMY_11 " +
+                    "where  GEOM && " +
+                    "'POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))';");
+            try {
+                assertTrue(rs.next());
+                assertEquals("POLYGON ((10 10, 50 10, 50 50, 10 50, 10 10))", rs.getString(2));
+            } finally {
+                rs.close();
+            }
         }
-        conn.close();
         deleteDb("spatial");
     }
 

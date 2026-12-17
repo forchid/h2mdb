@@ -5,7 +5,8 @@
  */
 package org.h2.mdbstore;
 
-import org.lmdbjava.Dbi;
+import org.h2.mvstore.type.DataType;
+import org.lmdbjava.Cursor;
 import org.lmdbjava.LmdbException;
 
 import java.util.*;
@@ -606,7 +607,6 @@ public class MDBSession implements AutoCloseable {
         private final MDBMap<K, V> map;
 
         SessionMap(MDBSession session, MDBMap<K, V> map) {
-            super(map);
             this.session = session;
             this.map = map;
         }
@@ -624,6 +624,16 @@ public class MDBSession implements AutoCloseable {
         @Override
         public V putIfAbsent(K key, V value) {
             return this.session.execute(() -> this.map.putIfAbsent(key, value));
+        }
+
+        @Override
+        public DataType<K> getKeyType() {
+            return this.map.getKeyType();
+        }
+
+        @Override
+        public DataType<V> getValueType() {
+            return this.map.getValueType();
         }
 
         @Override
@@ -703,9 +713,8 @@ public class MDBSession implements AutoCloseable {
         }
 
         @Override
-        protected <B> SessionCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey, Dbi<B> dbi) {
-            MDBCursor<K, V> cursor = this.session.execute(() ->
-                    this.map.doCursor(from, to, reverse, onlyKey, dbi));
+        protected SessionCursor<K, V> doCursor(K from, K to, boolean reverse, boolean onlyKey) {
+            MDBCursor<K, V> cursor = this.session.execute(() -> this.map.doCursor(from, to, reverse, onlyKey));
             boolean failed = true;
             try {
                 SessionCursor<K, V> c = new SessionCursor<>(this.session, cursor);
@@ -719,6 +728,11 @@ public class MDBSession implements AutoCloseable {
         @Override
         public int size() {
             return this.session.execute(this.map::size);
+        }
+
+        @Override
+        public String getName() {
+            return this.map.getName();
         }
 
         @Override
@@ -763,7 +777,12 @@ public class MDBSession implements AutoCloseable {
 
         @Override
         public boolean isVolatile() {
-            return this.session.execute(()-> this.map.isVolatile());
+            return this.session.execute(this.map::isVolatile);
+        }
+
+        @Override
+        Cursor<?> openCursor() {
+            return this.session.execute(this.map::openCursor);
         }
 
         @Override
@@ -772,12 +791,71 @@ public class MDBSession implements AutoCloseable {
         }
 
         @Override
+        int getState() {
+            return this.session.execute(this.map::getState);
+        }
+
+        @Override
+        void setState(int state) {
+            this.session.execute(() -> this.map.setState(state));
+        }
+
+        @Override
+        void rollbackState() {
+            this.session.execute(this.map::rollbackState);
+        }
+
+        @Override
+        boolean isDeleting() {
+            return this.session.execute(this.map::isDeleting);
+        }
+
+        @Override
+        void setDeleted() {
+            this.session.execute(this.map::setDeleted);
+        }
+
+        @Override
+        boolean isDeleted() {
+            return this.session.execute(this.map::isDeleted);
+        }
+
+        @Override
+        void setLocal(boolean local) {
+            this.session.execute(() -> this.map.setLocal(local));
+        }
+
+        @Override
+        boolean isLocal() {
+            return this.session.execute(this.map::isLocal);
+        }
+
+        @Override
+        void markDirty() {
+            this.session.execute(this.map::markDirty);
+        }
+
+        @Override
+        void cleanDirty() {
+            this.session.execute(this.map::cleanDirty);
+        }
+
+        @Override
+        void drop(boolean del) {
+            this.session.execute(() -> this.map.drop(del));
+        }
+
+        @Override
         public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+
             if (o instanceof SessionMap) {
-                SessionMap<?, ?> s = (SessionMap<?, ?>)o;
-                return s == this || s.map == this.map;
+                SessionMap<?, ?> m = (SessionMap<?, ?>)o;
+                return this.map.equals(m.map);
             } else {
-                return o == this.map;
+                return this.map.equals(o);
             }
         }
 

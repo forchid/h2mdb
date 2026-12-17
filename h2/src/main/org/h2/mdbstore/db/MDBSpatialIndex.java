@@ -100,7 +100,7 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
 
     @Override
     public MDBRTreeMap<Value> getMap(SessionLocal session) {
-        MDBMap<Spatial, Value> map = super.getMap(session);
+        MDBMap<Spatial, Value> map = super.getMap(session, createMapBuilder());
         if (map instanceof MDBRTreeMap) {
             return (MDBRTreeMap<Value>)map;
         } else {

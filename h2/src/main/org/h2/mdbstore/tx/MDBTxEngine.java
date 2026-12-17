@@ -381,7 +381,7 @@ public class MDBTxEngine implements TxEngine {
 
         @SuppressWarnings("unchecked")
         @Override
-        public MDBMap<K,V> create(MDBStore store, Map<String, Object> config) {
+        public MDBMap.DefaultMap<K,V> create(MDBStore store, Map<String, Object> config) {
             DataType<K> keyType = getKeyType();
             if (keyType == null) {
                 String keyTypeKey = (String) config.remove("key");
@@ -428,14 +428,14 @@ public class MDBTxEngine implements TxEngine {
         }
 
         @Override
-        protected MDBMap<K,V> create(Map<String,Object> config) {
+        protected MDBMap.DefaultMap<K,V> create(Map<String,Object> config) {
             if ("rtree".equals(config.get("type"))) {
                 throw new UnsupportedOperationException();
             }
             return new TMVMap<>(config, getKeyType(), getValueType());
         }
 
-        private static final class TMVMap<K,V> extends MDBMap<K,V> {
+        private static final class TMVMap<K,V> extends MDBMap.DefaultMap<K,V> {
             private final String type;
 
             TMVMap(Map<String, Object> config, DataType<K> keyType, DataType<V> valueType) {
@@ -443,7 +443,7 @@ public class MDBTxEngine implements TxEngine {
                 type = (String)config.get("type");
             }
 
-            private TMVMap(MDBMap<K, V> source) {
+            private TMVMap(DefaultMap<K, V> source) {
                 super(source);
                 type = source.getType();
             }
