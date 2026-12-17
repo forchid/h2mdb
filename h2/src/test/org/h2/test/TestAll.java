@@ -115,10 +115,7 @@ import org.h2.test.jdbcx.TestConnectionPool;
 import org.h2.test.jdbcx.TestDataSource;
 import org.h2.test.jdbcx.TestXA;
 import org.h2.test.jdbcx.TestXASimple;
-import org.h2.test.mdb.db.TestMDBIndex;
-import org.h2.test.mdb.db.TestMDBLob;
-import org.h2.test.mdb.db.TestMDBSpatial;
-import org.h2.test.mdb.db.TestMDBTransaction;
+import org.h2.test.mdb.db.*;
 import org.h2.test.mdb.store.TestMDBSession;
 import org.h2.test.mdb.store.TestMDBStore;
 import org.h2.test.mdb.store.TestMDBTxIsolation;
@@ -1071,6 +1068,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         addTest(new TestMDBSpatial());
         addTest(new TestMDBTransaction());
         addTest(new TestMDBLob());
+        addTest(new TestMDBFullText());
 
         runAddedTests(1);
     }

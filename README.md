@@ -8,9 +8,9 @@
 * Transaction support, multi-version concurrency
 * Browser based Console application
 * ODBC driver
+* Fulltext search
 * Readonly transaction (MDBStore engine)
 * Encrypted databases (MVStore engine)
-* Fulltext search (MVStore engine)
 * Row level lock (MVStore engine)
 
 More information: https://h2database.com
