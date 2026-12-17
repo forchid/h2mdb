@@ -224,15 +224,15 @@ public class MDBSession implements AutoCloseable {
             return;
         }
 
-        if (this.lock.tryLock()) {
-            try {
-                rollback();
-                this.closed = true;
-            } finally {
-                this.lock.unlock();
+        this.lock.lock();
+        try {
+            if (this.closed) {
+                return;
             }
-        } else {
+            rollback();
             this.closed = true;
+        } finally {
+            this.lock.unlock();
         }
     }
 
@@ -245,6 +245,7 @@ public class MDBSession implements AutoCloseable {
             return supplier.get();
         }
 
+        checkNotClosed();
         ExecuteResult<R> res = new ExecuteResult<>();
         this.lock.lock();
         try {
@@ -302,6 +303,7 @@ public class MDBSession implements AutoCloseable {
             return;
         }
 
+        checkNotClosed();
         this.lock.lock();
         try {
             if (isTxOp && !hasActiveTx()) {

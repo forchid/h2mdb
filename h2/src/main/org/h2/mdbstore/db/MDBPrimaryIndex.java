@@ -30,16 +30,19 @@ import org.lmdbjava.LmdbException;
 
 import java.math.BigDecimal;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 
 /**
  * A indexed table stored in a MDBStore.
  */
 public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
 
+    private static final AtomicLongFieldUpdater<MDBPrimaryIndex> lastKeyUpdater
+            = AtomicLongFieldUpdater.newUpdater(MDBPrimaryIndex.class, "lastKey");
+
     private final MDBTable mdbTable;
 
-    private final AtomicLong lastKey = new AtomicLong();
+    private volatile long lastKey;
     private int mainIndexColumn = SearchRow.ROWID_INDEX;
 
     public MDBPrimaryIndex(SessionLocal session, MDBTable table, int id, IndexColumn[] columns, IndexType indexType) {
@@ -54,7 +57,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         }
         dataMap.setVolatile(!table.isPersistData() || !indexType.isPersistent());
         Long k = dataMap.lastKey();
-        this.lastKey.set(k == null ? 0 : k);
+        lastKeyUpdater.set(this, k == null ? 0 : k);
     }
 
     @Override
@@ -92,7 +95,7 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
     public void add(SessionLocal session, Row row) {
         if (this.mainIndexColumn == SearchRow.ROWID_INDEX) {
             if (row.getKey() == 0) {
-                row.setKey(this.lastKey.incrementAndGet());
+                row.setKey(lastKeyUpdater.incrementAndGet(this));
             }
         } else {
             long c = row.getValue(this.mainIndexColumn).getLong();
@@ -126,11 +129,13 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         } catch (LmdbException e) {
             throw this.mdbTable.convertException(e);
         }
-        // because it's possible to directly update the key using the _rowid_
+        // Because it's possible to directly update the key using the _rowid_
         // syntax
         long last;
-        while (rowKey > (last = this.lastKey.get())) {
-            if(this.lastKey.compareAndSet(last, rowKey)) break;
+        while (rowKey > (last = lastKeyUpdater.get(this))) {
+            if(lastKeyUpdater.compareAndSet(this, last, rowKey)) {
+                break;
+            }
         }
     }
 
@@ -197,8 +202,8 @@ public class MDBPrimaryIndex extends MDBIndex<Long, SearchRow> {
         }
 
         // Because it's possible to directly update the key using the `_rowid_` syntax
-        if (newRow.getKey() > this.lastKey.get()) {
-            this.lastKey.set(newRow.getKey());
+        if (newRow.getKey() > lastKeyUpdater.get(this)) {
+            lastKeyUpdater.set(this, newRow.getKey());
         }
     }
 

@@ -37,13 +37,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.Map.Entry;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 
 /**
  * This class stores LOB objects in the database, in maps. This is the back-end
  * i.e. the server side of the LOB storage.
  */
 public final class MDBLobStorageMap implements LobStorageInterface, SessionBindable {
+
+    private static final AtomicLongFieldUpdater<MDBLobStorageMap> nextLobIdUpdater
+            = AtomicLongFieldUpdater.newUpdater(MDBLobStorageMap.class, "nextLobId");
 
     private static final boolean TRACE = false;
 
@@ -65,7 +68,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
 
     private final Database database;
     private final ThreadLocal<SessionLocal> session = new ThreadLocal<>();
-    private final AtomicLong nextLobId = new AtomicLong(0);
+    private volatile long nextLobId;
 
     public MDBLobStorageMap(SessionLocal lobSession) {
         this.database = lobSession.getDatabase();
@@ -112,7 +115,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
                 if (id2 != null) {
                     next = Math.max(next, id2 + 1);
                 }
-                this.nextLobId.set(next);
+                nextLobIdUpdater.set(this, next);
             }
 
             failed = false;
@@ -244,7 +247,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
     }
 
     private long generateLobId() {
-        return nextLobId.getAndIncrement();
+        return nextLobIdUpdater.getAndIncrement(this);
     }
 
     @Override

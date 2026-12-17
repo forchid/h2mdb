@@ -40,11 +40,14 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.BiConsumer;
 import java.util.zip.ZipOutputStream;
 
 public class MDBStoreEngine implements StoreEngine {
+
+    private static final AtomicIntegerFieldUpdater<MDBStoreEngine> temporaryMapIdUpdater
+            = AtomicIntegerFieldUpdater.newUpdater(MDBStoreEngine.class, "temporaryMapId");
 
     private final String fileName;
 
@@ -55,7 +58,7 @@ public class MDBStoreEngine implements StoreEngine {
     final MDBStore mdbStore;
     private final MDBTxEngine txEngine;
 
-    private final AtomicInteger temporaryMapId = new AtomicInteger();
+    private volatile int temporaryMapId;
 
     /**
      * The map of open tables.
@@ -300,7 +303,7 @@ public class MDBStoreEngine implements StoreEngine {
      * @return the map name
      */
     public String nextTemporaryMapName() {
-        return "temp." + this.temporaryMapId.getAndIncrement();
+        return "temp." + temporaryMapIdUpdater.getAndIncrement(this);
     }
 
     /**

@@ -17,12 +17,15 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
 /**
  * A transaction based on MDBStore.
  */
 public class MDBTx implements Tx {
+
+    private static final AtomicIntegerFieldUpdater<MDBTx> stateUpdater
+            = AtomicIntegerFieldUpdater.newUpdater(MDBTx.class, "state");
 
     /**
      * The status of a transaction that currently in a process of rolling back
@@ -42,6 +45,8 @@ public class MDBTx implements Tx {
     private static final int STATUS_BITS = 4;
     private static final int STATUS_MASK = (1 << STATUS_BITS) - 1;
 
+    static final int INVALID_TXID = -1;
+
     /**
      * The transaction engine.
      */
@@ -56,7 +61,7 @@ public class MDBTx implements Tx {
      * The transaction id.
      * More appropriate name for this field would be "slotId"
      */
-    final int transactionId;
+    private int transactionId = INVALID_TXID;
 
     /**
      * This is really a transaction identity, because it's not re-used.
@@ -68,7 +73,7 @@ public class MDBTx implements Tx {
      * bit  5      : flag whether transaction had rollback(s)
      * bits 4-1   : status
      */
-    private final AtomicInteger state = new AtomicInteger(STATUS_CLOSED);
+    private volatile int state;
 
     // Whether this tx is thread bound or not
     private volatile boolean bound;
@@ -100,7 +105,7 @@ public class MDBTx implements Tx {
         this.txEngine = txEngine;
         this.transactionId = transactionId;
         this.sequenceNum = sequenceNum;
-        this.state.set(status);
+        stateUpdater.set(this, status);
         this.isolationLevel = isolationLevel;
         this.listener = listener;
         this.mdbSession = mdbSession;
@@ -136,9 +141,26 @@ public class MDBTx implements Tx {
     @Override
     public void commit() {
         assert !this.txEngine.isTransactionClosed(this.transactionId);
-        setStatus(STATUS_COMMITTED);
-        this.txEngine.commit(this);
-        close(null);
+        int[] states = setStatus(STATUS_COMMITTED);
+        int lastState = states[0];
+        boolean wasActive = isActive(getStatus(lastState));
+        // Note that the state `STATUS_COMMITTED` is reentrant!
+        // So must check whether the transaction is active or not.
+        if (wasActive) {
+            boolean failed = true;
+            try {
+                this.txEngine.commit(this);
+                failed = false;
+            } finally {
+                if (failed) {
+                    // Try to restore the state to the old if failed to commit.
+                    int newState = states[1];
+                    stateUpdater.compareAndSet(this, newState, lastState);
+                }
+            }
+            // ok.
+            close(null);
+        }
     }
 
     void doCommit() {
@@ -147,21 +169,18 @@ public class MDBTx implements Tx {
 
     @Override
     public void rollback() {
+        // Here active, otherwise failed when calling `setStatus()`.
+        // And the `STATUS_ROLLED_BACK` not reentrant, so rollback()
+        // is called only once.
+        setStatus(STATUS_ROLLED_BACK);
         Throwable ex = null;
-        boolean wasActive = false;
         try {
-            int lastState = setStatus(STATUS_ROLLED_BACK);
-            wasActive = isActive(getStatus(lastState));
-            this.mdbSession.rollback();;
+            this.mdbSession.rollback();
         } catch (Throwable e) {
-            if (wasActive) {
-                ex = e;
-                throw e;
-            }
+            ex = e;
+            throw e;
         } finally {
-            if (wasActive) {
-                close(ex);
-            }
+            close(ex);
         }
     }
 
@@ -200,7 +219,7 @@ public class MDBTx implements Tx {
 
     @Override
     public int getStatus() {
-        return getStatus(this.state.get());
+        return getStatus(stateUpdater.get(this));
     }
 
     @Override
@@ -314,7 +333,7 @@ public class MDBTx implements Tx {
         }
     }
 
-    void close(Throwable ex) {
+    private void close(Throwable ex) {
         try {
             this.txEngine.endTransaction(this);
         } catch (Throwable e) {
@@ -326,23 +345,29 @@ public class MDBTx implements Tx {
         }
     }
 
+    int getTransactionId() {
+        return this.transactionId;
+    }
+
     /**
      * Transition this transaction into a closed state.
      */
     void doClose() {
         this.transactionMaps.clear();
         setStatus(STATUS_CLOSED);
+        this.transactionId = INVALID_TXID;
         this.mdbSession.close();
     }
 
     /**
      * Changes transaction status to a specified value
      * @param status to be set
-     * @return transaction state as it was before status change
+     * @return transaction states as it was before status change and the current
      */
-    private int setStatus(int status) {
+    private int[] setStatus(int status) {
+        int[] states = new int[2];
         while (true) {
-            int currentState = this.state.get();
+            int currentState = stateUpdater.get(this);
             int currentStatus = getStatus(currentState);
             boolean valid;
             switch (status) {
@@ -379,8 +404,10 @@ public class MDBTx implements Tx {
                 throw new LmdbException(message);
             }
             int newState = composeState(status, hasRollback(currentState));
-            if (this.state.compareAndSet(currentState, newState)) {
-                return currentState;
+            if (stateUpdater.compareAndSet(this, currentState, newState)) {
+                states[0] = currentState;
+                states[1] = newState;
+                return states;
             }
         }
     }

@@ -72,11 +72,11 @@ public class Build extends BuildBase {
 
     private static final String NASHORN_VERSION = "15.4";
 
-    private static final String LMDBJAVA_VERSION = "0.9.3";
-    private static final String LMDBJAVA_NATIVE_VERSION = "0.9.33-5";
-    private static final String JNR_FFI_VERSION = "2.2.18";
-    private static final String JNR_CONSTANTS_VERSION = "0.10.4";
-    private static final String JFFI_VERSION = "1.3.14";
+    private static final String LMDBJAVA_VERSION = "0.9.4";
+    private static final String LMDBJAVA_NATIVE_VERSION = "0.9.38-1";
+    private static final String JNR_FFI_VERSION = "2.3.7";
+    private static final String JNR_CONSTANTS_VERSION = "0.11.4";
+    private static final String JFFI_VERSION = "1.4.7";
     private static final String JFFI_NATIVE_PACKAGING = "native";
 
     private boolean filesMissing;
@@ -441,22 +441,22 @@ public class Build extends BuildBase {
                 "a231e0d844d2721b0fa1b238006d15c6ded6842a");
         downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
                 "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
-                "9ec5efd6f49d554e5a6675a30ece0f840da126fd");
+                "fdc5da9359d845e0d7ce227cd3c85e930596e766");
         downloadUsingMaven("ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar",
                 "org.lmdbjava", "native", LMDBJAVA_NATIVE_VERSION,
-                "1c0e104f216fd840cdb7b17af3e98c1051f80b9f");
+                "8088217974a792fd4cd9630cff90eebf93e446a9");
         downloadUsingMaven("ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar",
                 "com.github.jnr", "jnr-ffi", JNR_FFI_VERSION,
-                "7560cca3ad3136688e5553add7ea9ae59e7ca3ee");
+                "e6ac94ccd6137793714bb342cf67c0ca9e028498");
         downloadUsingMaven("ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar",
                 "com.github.jnr", "jnr-constants", JNR_CONSTANTS_VERSION,
-                "09f6f23763bf40ea7b56391791f574174914430a");
+                "ad6f1f59b7e1b5c0a4d228e12b20a020aed12a56");
         downloadUsingMaven("ext/jffi-" + JFFI_VERSION + ".jar",
                 "com.github.jnr", "jffi", JFFI_VERSION,
-                "e12b6a40e6d7cb7489cb28cd299d855bad277d54");
+                "3b0b63413905254baea08696f6e680bf28704b81");
         downloadUsingMaven("ext/jffi-" + JFFI_VERSION + "-"+ JFFI_NATIVE_PACKAGING +".jar",
                 "com.github.jnr", "jffi", JFFI_VERSION,
-                "c70bd3559a580d6bb4f0e1b63c00ce98618fff15", JFFI_NATIVE_PACKAGING);
+                "3d9aa40daeb17a182146f7a17bf13681a7b65339", JFFI_NATIVE_PACKAGING);
     }
 
     private void downloadOrVerify(String target, String group, String artifact,
@@ -502,22 +502,22 @@ public class Build extends BuildBase {
                 "ad2b01f445d65aa84cb65900d1c848d121843986");
         downloadUsingMaven("ext/lmdbjava-" + LMDBJAVA_VERSION + ".jar",
                 "org.lmdbjava", "lmdbjava", LMDBJAVA_VERSION,
-                "9ec5efd6f49d554e5a6675a30ece0f840da126fd");
+                "fdc5da9359d845e0d7ce227cd3c85e930596e766");
         downloadUsingMaven("ext/native-" + LMDBJAVA_NATIVE_VERSION + ".jar",
                 "org.lmdbjava", "native", LMDBJAVA_NATIVE_VERSION,
-                "1c0e104f216fd840cdb7b17af3e98c1051f80b9f");
+                "8088217974a792fd4cd9630cff90eebf93e446a9");
         downloadUsingMaven("ext/jnr-ffi-" + JNR_FFI_VERSION + ".jar",
                 "com.github.jnr", "jnr-ffi", JNR_FFI_VERSION,
-                "7560cca3ad3136688e5553add7ea9ae59e7ca3ee");
+                "e6ac94ccd6137793714bb342cf67c0ca9e028498");
         downloadUsingMaven("ext/jnr-constants-" + JNR_CONSTANTS_VERSION + ".jar",
                 "com.github.jnr", "jnr-constants", JNR_CONSTANTS_VERSION,
-                "09f6f23763bf40ea7b56391791f574174914430a");
+                "ad6f1f59b7e1b5c0a4d228e12b20a020aed12a56");
         downloadUsingMaven("ext/jffi-" + JFFI_VERSION + ".jar",
                 "com.github.jnr", "jffi", JFFI_VERSION,
-                "e12b6a40e6d7cb7489cb28cd299d855bad277d54");
+                "3b0b63413905254baea08696f6e680bf28704b81");
         downloadUsingMaven("ext/jffi-" + JFFI_VERSION + "-native.jar",
                 "com.github.jnr", "jffi", JFFI_VERSION,
-                "c70bd3559a580d6bb4f0e1b63c00ce98618fff15", "native");
+                "3d9aa40daeb17a182146f7a17bf13681a7b65339", "native");
     }
 
     private static String getVersion() {

@@ -15,8 +15,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.IntConsumer;
 
 /**
@@ -40,12 +40,18 @@ import java.util.function.IntConsumer;
  */
 public final class MDBStreamStore implements AutoCloseable {
 
+    private static final AtomicLongFieldUpdater<MDBStreamStore> nextKeyUpdater
+            = AtomicLongFieldUpdater.newUpdater(MDBStreamStore.class, "nextKey");
+
+    private static final AtomicReferenceFieldUpdater<MDBStreamStore, byte[]> nextBufferUpdater
+            = AtomicReferenceFieldUpdater.newUpdater(MDBStreamStore.class, byte[].class, "nextBuffer");
+
     private final MDBTx tx;
     private final Map<Long, byte[]> map;
     private final int minBlockSize;
     private final int maxBlockSize;
-    private final AtomicLong nextKey = new AtomicLong();
-    private final AtomicReference<byte[]> nextBuffer = new AtomicReference<>();
+    private volatile long nextKey;
+    private volatile byte[] nextBuffer;
     private final IntConsumer onStoreCallback;
 
     /**
@@ -79,11 +85,11 @@ public final class MDBStreamStore implements AutoCloseable {
     }
 
     public void setNextKey(long nextKey) {
-        this.nextKey.set(nextKey);
+        nextKeyUpdater.set(this, nextKey);
     }
 
     public long getNextKey() {
-        return nextKey.get();
+        return nextKeyUpdater.get(this);
     }
 
     public int getMinBlockSize() {
@@ -137,14 +143,14 @@ public final class MDBStreamStore implements AutoCloseable {
                 }
             }
         }
-        byte[] readBuffer = nextBuffer.getAndSet(null);
+        byte[] readBuffer = nextBufferUpdater.getAndSet(this,null);
         if (readBuffer == null) {
             readBuffer = new byte[maxBlockSize];
         }
         byte[] buff = read(in, readBuffer);
         if (buff != readBuffer) {
             // re-use the buffer if the result was shorter
-            nextBuffer.set(readBuffer);
+            nextBufferUpdater.set(this, readBuffer);
         }
         int len = buff.length;
         if (len == 0) {
@@ -210,7 +216,7 @@ public final class MDBStreamStore implements AutoCloseable {
      * @return the new key
      */
     private long getAndIncrementNextKey() {
-        long key = nextKey.getAndIncrement();
+        long key = nextKeyUpdater.getAndIncrement(this);
         if (!map.containsKey(key)) {
             return key;
         }
@@ -226,7 +232,7 @@ public final class MDBStreamStore implements AutoCloseable {
                 }
             }
             key = low;
-            nextKey.set(key + 1);
+            nextKeyUpdater.set(this, key + 1);
             return key;
         }
     }

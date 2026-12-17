@@ -28,14 +28,22 @@ import org.lmdbjava.Txn;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
  * A store that supports concurrent MVCC read-committed transactions.
  */
 public class MDBTxEngine implements TxEngine {
+
+    private static final AtomicIntegerFieldUpdater<MDBTxEngine> stateUpdater
+            = AtomicIntegerFieldUpdater.newUpdater(MDBTxEngine.class, "state");
+
+    private static final AtomicReferenceFieldUpdater<MDBTxEngine, VersionedBitSet> openTxsUpdater
+            = AtomicReferenceFieldUpdater.newUpdater(MDBTxEngine.class, VersionedBitSet.class, "openTxs");
+
+    private static final AtomicReferenceFieldUpdater<MDBTxEngine, VersionedBitSet> committingTxsUpdater
+            = AtomicReferenceFieldUpdater.newUpdater(MDBTxEngine.class, VersionedBitSet.class, "committingTxs");
 
     private static final int OPEN = 0;
     private static final int INITIALIZING = 1;
@@ -45,7 +53,7 @@ public class MDBTxEngine implements TxEngine {
 
     static final String TYPE_REGISTRY_NAME = "_";
 
-    private final AtomicInteger state = new AtomicInteger(OPEN);
+    private volatile int state;
 
     protected final Database db;
     final MDBStoreEngine storeEngine;
@@ -73,7 +81,7 @@ public class MDBTxEngine implements TxEngine {
      * It provides easy way to find first unoccupied slot, and also allows for copy-on-write
      * non-blocking updates.
      */
-    private final AtomicReference<VersionedBitSet> openTransactions = new AtomicReference<>(new VersionedBitSet());
+    private volatile VersionedBitSet openTxs;
 
     /**
      * This is intended to be the source of ultimate truth about transaction being committed.
@@ -81,14 +89,14 @@ public class MDBTxEngine implements TxEngine {
      * although it might be plenty of "uncommitted" entries in various maps .
      * Nevertheless, all of those should be considered by other transactions as committed.
      */
-    final AtomicReference<VersionedBitSet> committingTransactions = new AtomicReference<>(new VersionedBitSet());
+    private volatile VersionedBitSet committingTxs;
 
     /**
      * Array holding all open transaction objects.
-     * Position in array is "transaction id".
-     * VolatileReferenceArray would do the job here, but there is no such thing in Java yet
+     * Position in array is "transaction id". Note that the slot of txs is protected
+     * carefully by the field `openTxs` and the `Tx` state when commit() or rollback().
      */
-    private final AtomicReferenceArray<MDBTx> transactions = new AtomicReferenceArray<>(MAX_OPEN_TRANSACTIONS + 1);
+    private final MDBTx[] txs = new MDBTx[MAX_OPEN_TRANSACTIONS + 1];
 
     /**
      * Create a new transaction engine.
@@ -120,16 +128,19 @@ public class MDBTxEngine implements TxEngine {
         this.metaDataType = metaDataType;
         this.dataType = dataType;
         this.timeoutMillis = timeoutMillis;
+        stateUpdater.set(this, OPEN);
+        openTxsUpdater.set(this, new VersionedBitSet());
+        committingTxsUpdater.set(this, new VersionedBitSet());
     }
 
     private void flipCommittingTransactionsBit(int transactionId, boolean committed) {
         boolean success;
         do {
-            VersionedBitSet original = this.committingTransactions.get();
+            VersionedBitSet original = committingTxsUpdater.get(this);
             assert original.get(transactionId) != committed :
                     committed ? "Double commit" : "Mysterious bit's disappearance";
             VersionedBitSet result = new VersionedBitSet(original, transactionId);
-            success = this.committingTransactions.compareAndSet(original, result);
+            success = committingTxsUpdater.compareAndSet(this, original, result);
         } while(!success);
     }
 
@@ -139,7 +150,7 @@ public class MDBTxEngine implements TxEngine {
      * @param t transaction to commit
      */
     void commit(MDBTx t) {
-        int transactionId = t.transactionId;
+        int transactionId = t.getTransactionId();
         // This is an atomic action that causes all changes
         // made by this transaction, to be considered as "committed"
         flipCommittingTransactionsBit(transactionId, true);
@@ -171,7 +182,7 @@ public class MDBTxEngine implements TxEngine {
 
     @Override
     public void init(RollbackListener ignore) {
-        this.state.compareAndSet(OPEN, READY);
+        stateUpdater.compareAndSet(this, OPEN, READY);
     }
 
     @Override
@@ -214,7 +225,8 @@ public class MDBTxEngine implements TxEngine {
     }
 
     public MDBTx begin(boolean readOnly) {
-        return begin(RollbackListener.NONE, this.timeoutMillis, 0, IsolationLevel.REPEATABLE_READ, readOnly);
+        IsolationLevel isolationLevel = IsolationLevel.REPEATABLE_READ;
+        return begin(RollbackListener.NONE, this.timeoutMillis, 0, isolationLevel, readOnly);
     }
 
     /**
@@ -233,7 +245,7 @@ public class MDBTxEngine implements TxEngine {
          long sequenceNo;
          boolean success;
          do {
-             VersionedBitSet original = this.openTransactions.get();
+             VersionedBitSet original = openTxsUpdater.get(this);
              transactionId = original.nextClearBit(1);
              assert !original.get(transactionId);
              if (transactionId > this.maxTransactionId) {
@@ -243,18 +255,18 @@ public class MDBTxEngine implements TxEngine {
              assert !original.get(transactionId);
              VersionedBitSet clone = new VersionedBitSet(original, transactionId);
              sequenceNo = clone.getVersion();
-             success = this.openTransactions.compareAndSet(original, clone);
+             success = openTxsUpdater.compareAndSet(this, original, clone);
          } while(!success);
 
          boolean failed = true;
          try {
-             assert !this.committingTransactions.get().get(transactionId);
+             assert !committingTxsUpdater.get(this).get(transactionId);
              MDBSession mdbSession = this.mdbStore.openSession(ownerId, readOnly, timeoutMillis);
              MDBTx tx = new MDBTx(this, transactionId, sequenceNo, Tx.STATUS_OPEN,
                      timeoutMillis, isolationLevel, listener, mdbSession);
 
-             assert this.transactions.get(transactionId) == null;
-             this.transactions.set(transactionId, tx);
+             assert this.txs[transactionId] == null;
+             this.txs[transactionId] = tx;
              failed = false;
 
              return tx;
@@ -271,11 +283,11 @@ public class MDBTxEngine implements TxEngine {
      * @return true if transaction is completely closed, false otherwise
      */
     boolean isTransactionClosed(int transactionId) {
-        return !this.openTransactions.get().get(transactionId);
+        return transactionId == MDBTx.INVALID_TXID || !openTxsUpdater.get(this).get(transactionId);
     }
 
     public void closeImmediately() {
-        this.state.set(CLOSED);
+        stateUpdater.set(this, CLOSED);
     }
 
     /**
@@ -284,10 +296,10 @@ public class MDBTxEngine implements TxEngine {
     @Override
     public void close() {
         int storeState;
-        while ((storeState = this.state.get()) <= READY) {
-            if (this.state.compareAndSet(storeState, CLOSING)) {
+        while ((storeState = stateUpdater.get(this)) <= READY) {
+            if (stateUpdater.compareAndSet(this, storeState, CLOSING)) {
                 this.mdbStore.commit();
-                this.state.set(CLOSED);
+                stateUpdater.set(this, CLOSED);
             }
         }
     }
@@ -298,8 +310,8 @@ public class MDBTxEngine implements TxEngine {
      * @param t the transaction
      */
     void endTransaction(MDBTx t) {
-        int txId = t.transactionId;
-        assert !this.committingTransactions.get().get(txId);
+        int txId = t.getTransactionId();
+        assert !committingTxsUpdater.get(this).get(txId);
         try {
             t.doClose();
         } finally {
@@ -308,13 +320,13 @@ public class MDBTxEngine implements TxEngine {
     }
 
     void releaseTransactionSlot(int txId) {
-        this.transactions.set(txId, null);
+        this.txs[txId] = null;
         boolean success;
         do {
-            VersionedBitSet original = this.openTransactions.get();
+            VersionedBitSet original = openTxsUpdater.get(this);
             assert original.get(txId);
             VersionedBitSet clone = new VersionedBitSet(original, txId);
-            success = this.openTransactions.compareAndSet(original, clone);
+            success = openTxsUpdater.compareAndSet(this, original, clone);
         } while(!success);
     }
 

@@ -25,8 +25,8 @@ import java.nio.file.Path;
 import static java.nio.file.StandardOpenOption.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
@@ -54,9 +54,18 @@ public class MDBStore implements AutoCloseable {
 
     private static final String MAP_STATE_NAME = "*";
 
+    private static final AtomicLongFieldUpdater<MDBStore> nextSavepointUpdater
+            = AtomicLongFieldUpdater.newUpdater(MDBStore.class, "nextSavepoint");
+
+    private static final AtomicLongFieldUpdater<MDBStore> txCounterUpdater
+            = AtomicLongFieldUpdater.newUpdater(MDBStore.class, "txCounter");
+
+    private static final AtomicReferenceFieldUpdater<MDBStore, Thread> closingThreadUpdater
+            = AtomicReferenceFieldUpdater.newUpdater(MDBStore.class, Thread.class, "closingThread");
+
     private volatile int state = STATE_OPEN;
     private volatile boolean closingPanic;
-    private final AtomicReference<Thread> closingThread = new AtomicReference<>();
+    private volatile Thread closingThread;
 
     private final String fileName;
     private final File memFile;
@@ -68,8 +77,8 @@ public class MDBStore implements AutoCloseable {
 
     // Txn states.
     final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
-    private final AtomicLong nextSavepoint = new AtomicLong();
-    private final AtomicLong txnCounter = new AtomicLong(0);
+    private volatile long nextSavepoint;
+    private volatile long txCounter;
     private final Semaphore openMapSem = new Semaphore(1);
     private final long lockTimeout;
     private final ConcurrentMap<String, MDBMap<?, ?>> sharedMaps = new ConcurrentHashMap<>();
@@ -415,11 +424,11 @@ public class MDBStore implements AutoCloseable {
         Txn<?> tx = null;
         boolean failed = true;
         try {
-            this.txnCounter.getAndIncrement();
+            txCounterUpdater.getAndIncrement(this);
             checkOpen();
             if (readOnly) tx = this.env.txnRead();
             else tx = this.env.txnWrite();
-            long id = this.nextSavepoint.getAndIncrement();
+            long id = nextSavepointUpdater.getAndIncrement(this);
             this.localTxn.set(new LocalTxn(id, tx));
             failed = false;
         } finally {
@@ -487,7 +496,7 @@ public class MDBStore implements AutoCloseable {
         }
         boolean failed = true;
         try {
-            long id = this.nextSavepoint.getAndIncrement();
+            long id = nextSavepointUpdater.getAndIncrement(this);
             Savepoint sp = new Savepoint(id, child);
             failed = false;
             return sp;
@@ -577,13 +586,13 @@ public class MDBStore implements AutoCloseable {
             }
             this.localTxn.remove();
         }
-        long n = this.txnCounter.decrementAndGet();
+        long n = txCounterUpdater.decrementAndGet(this);
         try {
             if (!readOnly) {
                 this.writeSem.release(Thread.currentThread());
             }
         } finally {
-            Thread closer = this.closingThread.get();
+            Thread closer = closingThreadUpdater.get(this);
             if (closer != null && n == 0) {
                 LockSupport.unpark(closer);
             }
@@ -902,13 +911,12 @@ public class MDBStore implements AutoCloseable {
             return false;
         }
 
-        AtomicReference<Thread> ref = this.closingThread;
-        Thread clo = ref.get();
+        Thread clo = closingThreadUpdater.get(this);
         Thread cur = Thread.currentThread();
         if (clo != cur) {
             long nanos = 100_000_000L;
             while (this.state != STATE_CLOSED) {
-                if (this.closingPanic && ref.compareAndSet(clo, null)) {
+                if (this.closingPanic && closingThreadUpdater.compareAndSet(this, clo, null)) {
                     return this.state == STATE_CLOSED;
                 }
                 LockSupport.parkNanos(this, nanos);
@@ -1003,7 +1011,7 @@ public class MDBStore implements AutoCloseable {
         // Try to do close.
         while (!isClosed(true)) {
             Thread cur = Thread.currentThread();
-            if (this.closingThread.compareAndSet(null, cur)) {
+            if (closingThreadUpdater.compareAndSet(this,null, cur)) {
                 // Reject any new txn.
                 this.state = STATE_STOPPING;
                 this.closingPanic = false;
@@ -1026,7 +1034,7 @@ public class MDBStore implements AutoCloseable {
 
     private void doCloseStore(boolean normalShutdown, int allowedCompactionTime) {
         // Wait all active transactions finished.
-        while (!this.txnCounter.compareAndSet(0, Long.MIN_VALUE)) {
+        while (!txCounterUpdater.compareAndSet(this,0, Long.MIN_VALUE)) {
             LockSupport.park(this);
         }
 
@@ -1110,7 +1118,10 @@ public class MDBStore implements AutoCloseable {
 
     static class MDBThreadFactory implements ThreadFactory {
 
-        private final AtomicLong id = new AtomicLong();
+        private static final AtomicLongFieldUpdater<MDBThreadFactory> idUpdater
+                = AtomicLongFieldUpdater.newUpdater(MDBThreadFactory.class, "id");
+
+        private volatile long id;
         private final String prefix;
 
         MDBThreadFactory(String prefix) {
@@ -1119,7 +1130,7 @@ public class MDBStore implements AutoCloseable {
 
         @Override
         public Thread newThread(Runnable r) {
-            String s = this.prefix + this.id.getAndIncrement();
+            String s = this.prefix + idUpdater.getAndIncrement(this);
             Thread t = new Thread(r, s);
             t.setDaemon(true);
             return t;
@@ -1150,8 +1161,8 @@ public class MDBStore implements AutoCloseable {
             this.curr = sp;
         }
 
-        int incBinds() {
-            return this.binds++;
+        void incBinds() {
+            this.binds++;
         }
 
         int decBinds() {
@@ -1184,7 +1195,7 @@ public class MDBStore implements AutoCloseable {
 
         String fileName;
         boolean readOnly;
-        long mapSize = 64L << 30;
+        long mapSize = 1L << 40;
         int maxDbs = 1 << 16;
         int maxReaders = 1024;
         boolean noSync;
@@ -1243,7 +1254,7 @@ public class MDBStore implements AutoCloseable {
         }
 
         /**
-         * Set the store max size(default 64GB).
+         * Set the store max size(default 1TB).
          *
          * @param mapSize the store database max size
          * @return this
@@ -1328,13 +1339,15 @@ public class MDBStore implements AutoCloseable {
 
     static class WriteSemaphore {
 
+        private static final AtomicReferenceFieldUpdater<WriteSemaphore, Object> holderUpdater
+                = AtomicReferenceFieldUpdater.newUpdater(WriteSemaphore.class, Object.class, "holder");
+
         // The holder is a MDBSession or a thread.
-        private final AtomicReference<Object> holder;
+        private volatile Object holder;
         private Thread writer;
         private final Semaphore sem;
 
         private WriteSemaphore() {
-            this.holder = new AtomicReference<>();
             this.sem = new Semaphore(1);
         }
 
@@ -1343,11 +1356,11 @@ public class MDBStore implements AutoCloseable {
         }
 
         Object getHolder() {
-            return this.holder.get();
+            return holderUpdater.get(this);
         }
 
         boolean isHolder(Object holder) {
-            return this.holder.get() == holder;
+            return holderUpdater.get(this) == holder;
         }
 
         boolean isWriter() {
@@ -1384,7 +1397,7 @@ public class MDBStore implements AutoCloseable {
                     throw new LockTimeoutException(m);
                 }
                 // ok.
-                this.holder.set(holder);
+                holderUpdater.set(this, holder);
                 this.writer = (holder instanceof Thread)? (Thread) holder: null;
                 return true;
             } catch (InterruptedException e) {
@@ -1394,7 +1407,7 @@ public class MDBStore implements AutoCloseable {
         }
 
         void release(Object holder) {
-            if (this.holder.compareAndSet(holder, null)) {
+            if (holderUpdater.compareAndSet(this, holder, null)) {
                 this.writer = null;
                 this.sem.release();
             }
