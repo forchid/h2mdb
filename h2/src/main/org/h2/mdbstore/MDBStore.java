@@ -443,6 +443,28 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
+     * Commit to the specified savepoint. Ignore it if the savepointId not
+     * the latest one.
+     *
+     * @param savepointId the savepoint id to commit
+     */
+    public void commitToSavepoint(long savepointId) {
+        checkNotClosed();
+        LocalTxn local = this.localTxn.get();
+        Savepoint curr = local.curr;
+        // Note: commit the latest, because the newer may rollback.
+        if (curr.id == savepointId && curr.txn != local.root) {
+            local.curr = curr.parent;
+            curr.parent = null;
+            try {
+                curr.commit();
+            } finally {
+                curr.close();
+            }
+        }
+    }
+
+    /**
      * Set a new thread-bound savepoint. The ability of read or write decided by its parent's.
      *
      * @return the savepoint id
@@ -464,22 +486,29 @@ public class MDBStore implements AutoCloseable {
     public void rollbackToSavepoint(long savepointId) {
         checkNotClosed();
         LocalTxn local = this.localTxn.get();
-        Savepoint curr = local.curr;
+        Savepoint curr = local.curr, leaf = curr;
 
         while (curr.txn != local.root) {
-            Savepoint parent = curr.parent;
-            try {
-                local.curr = parent;
-                long id = curr.id;
-                curr.abort();
-                if (id == savepointId) {
-                    return;
-                }
-            } finally {
-                curr.close();
+            if (curr.id == savepointId) {
+                local.curr = curr.parent;
+                curr.parent = null;
+                // Do rollback ..
+                do {
+                    try {
+                        leaf.abort();
+                    } finally {
+                        leaf.close();
+                    }
+                    leaf = leaf.parent;
+                } while (leaf != null);
+                // ok.
+                return;
             }
-            curr.parent = null;
-            curr = local.curr;
+
+            if (curr.id < savepointId) {
+                break;
+            }
+            curr = curr.parent;
         }
 
         throw new SavepointInvalidException(savepointId);
@@ -1097,6 +1126,10 @@ public class MDBStore implements AutoCloseable {
         public Savepoint(long id, Txn<?> txn) {
             this.id = id;
             this.txn = txn;
+        }
+
+        public void commit() {
+            this.txn.commit();
         }
 
         public void abort() {

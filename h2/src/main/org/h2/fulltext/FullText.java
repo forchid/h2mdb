@@ -1084,7 +1084,11 @@ public class FullText {
                     } else {
                         reader = ((Clob) data).getCharacterStream();
                     }
-                    addWords(setting, words, reader);
+                    try {
+                        addWords(setting, words, reader);
+                    } finally {
+                        IOUtils.closeSilently(reader);
+                    }
                 } else {
                     String string = asString(data, type);
                     addWords(setting, words, string);

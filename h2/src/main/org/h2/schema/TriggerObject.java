@@ -89,6 +89,7 @@ public final class TriggerObject extends SchemaObject {
             triggerCallback = (Trigger) obj;
             triggerCallback.init(c2, getSchema().getName(), getName(),
                     table.getName(), before, typeMask);
+            triggerCallback.setSingleWriter(sysSession.isSingleWriter());
         } catch (Throwable e) {
             // try again later
             triggerCallback = null;
@@ -537,6 +538,22 @@ public final class TriggerObject extends SchemaObject {
      */
     public boolean isSelectTrigger() {
         return (typeMask & Trigger.SELECT) != 0;
+    }
+
+    public void fireCommit() {
+        try {
+            this.triggerCallback.fireCommit();
+        } catch (Throwable e) {
+            throw getErrorExecutingTrigger(e);
+        }
+    }
+
+    public void fireRollback() {
+        try {
+            this.triggerCallback.fireRollback();
+        } catch (Throwable e) {
+            throw getErrorExecutingTrigger(e);
+        }
     }
 
 }

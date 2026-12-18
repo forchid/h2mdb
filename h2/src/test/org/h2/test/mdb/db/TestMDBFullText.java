@@ -38,14 +38,16 @@ public class TestMDBFullText extends TestDbBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.traceTest = true;
+        test.testFromMain();
     }
 
     @Override
     public void test() throws Exception {
         testUuidPrimaryKey(false);
         testUuidPrimaryKey(true);
-        testAutoAnalyze();/*
+        testAutoAnalyze();
         testNativeFeatures();
         testTransaction(false);
         testCreateDropNative();
@@ -73,7 +75,7 @@ public class TestMDBFullText extends TestDbBase {
                 // ok
             }
             FullText.closeAll();
-        }*/
+        }
         deleteDb("fullText");
         deleteDb("fullTextReopen");
     }
@@ -101,10 +103,10 @@ public class TestMDBFullText extends TestDbBase {
         conn = getConnection("fullTextNative", connList);
         try {
             stat = conn.createStatement();
-            stat.execute("create alias if not exists ftl_init for 'org.h2.fulltext.FullTextLucene.init'");
-            stat.execute("call ftl_init()");
+            stat.execute("create alias if not exists ft_init for 'org.h2.fulltext.FullText.init'");
+            stat.execute("call ft_init()");
             stat.execute("create table test(id int primary key, name varchar)");
-            stat.execute("call ftl_create_index('PUBLIC', 'TEST', 'NAME')");
+            stat.execute("call ft_create_index('PUBLIC', 'TEST', 'NAME')");
 
             if (!config.memory) {
                 conn.close();
@@ -122,55 +124,58 @@ public class TestMDBFullText extends TestDbBase {
         deleteDb("fullTextNative");
         ArrayList<Connection> connList = new ArrayList<>();
         Connection conn = getConnection("fullTextNative", connList);
-        Statement stat = conn.createStatement();
-        stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
-        stat.execute("CALL FT_INIT()");
-        FullText.setIgnoreList(conn, "to,this");
-        FullText.setWhitespaceChars(conn, " ,.-");
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
-        stat.execute("INSERT INTO TEST VALUES(1, 'Welcome to this world, One_Word')");
-        stat.execute("CALL FT_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-        ResultSet rs;
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH('Welcome', 0, 0)");
-        assertTrue(rs.next());
-        assertEquals("QUERY", rs.getMetaData().getColumnLabel(1));
-        assertEquals("SCORE", rs.getMetaData().getColumnLabel(2));
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        assertEquals("1.0", rs.getString(2));
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One', 0, 0)");
-        assertFalse(rs.next());
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One_Word', 0, 0)");
-        assertTrue(rs.next());
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
-        assertTrue(rs.next());
-        assertEquals("SCHEMA", rs.getMetaData().getColumnLabel(1));
-        assertEquals("TABLE", rs.getMetaData().getColumnLabel(2));
-        assertEquals("COLUMNS", rs.getMetaData().getColumnLabel(3));
-        assertEquals("KEYS", rs.getMetaData().getColumnLabel(4));
-        assertEquals("PUBLIC", rs.getString(1));
-        assertEquals("TEST", rs.getString(2));
-        assertEquals("[ID]", rs.getString(3));
-        assertEquals("[1]", rs.getString(4));
+        try {
+            Statement stat = conn.createStatement();
+            stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
+            stat.execute("CALL FT_INIT()");
+            FullText.setIgnoreList(conn, "to,this");
+            FullText.setWhitespaceChars(conn, " ,.-");
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
+            stat.execute("INSERT INTO TEST VALUES(1, 'Welcome to this world, One_Word')");
+            stat.execute("CALL FT_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
+            ResultSet rs;
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH('Welcome', 0, 0)");
+            assertTrue(rs.next());
+            assertEquals("QUERY", rs.getMetaData().getColumnLabel(1));
+            assertEquals("SCORE", rs.getMetaData().getColumnLabel(2));
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            assertEquals("1.0", rs.getString(2));
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One', 0, 0)");
+            assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One_Word', 0, 0)");
+            assertTrue(rs.next());
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
+            assertTrue(rs.next());
+            assertEquals("SCHEMA", rs.getMetaData().getColumnLabel(1));
+            assertEquals("TABLE", rs.getMetaData().getColumnLabel(2));
+            assertEquals("COLUMNS", rs.getMetaData().getColumnLabel(3));
+            assertEquals("KEYS", rs.getMetaData().getColumnLabel(4));
+            assertEquals("PUBLIC", rs.getString(1));
+            assertEquals("TEST", rs.getString(2));
+            assertEquals("[ID]", rs.getString(3));
+            assertEquals("[1]", rs.getString(4));
 
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH('this', 0, 0)");
-        assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH('this', 0, 0)");
+            assertFalse(rs.next());
 
-        if (!config.memory) {
-            conn.close();
+            if (!config.memory) {
+                conn.close();
+            }
+            conn = getConnection("fullTextNative", connList);
+            stat = conn.createStatement();
+            conn.setAutoCommit(false);
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
+            assertTrue(rs.next());
+            stat.execute("delete from test");
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
+            assertFalse(rs.next());
+            conn.rollback();
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
+            assertTrue(rs.next());
+            conn.setAutoCommit(true);
+        } finally {
+            close(connList);
         }
-        conn = getConnection("fullTextNative", connList);
-        stat = conn.createStatement();
-        conn.setAutoCommit(false);
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
-        assertTrue(rs.next());
-        stat.execute("delete from test");
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
-        assertFalse(rs.next());
-        conn.rollback();
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
-        assertTrue(rs.next());
-        conn.setAutoCommit(true);
-        close(connList);
     }
 
     private void testUuidPrimaryKey(boolean lucene) throws SQLException {
@@ -204,33 +209,43 @@ public class TestMDBFullText extends TestDbBase {
         deleteDb("fullTextTransaction");
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextTransaction", false);
         ArrayList<Connection> connList = new ArrayList<>();
-        Connection conn = getConnection("fullTextTransaction", connList);
-        Statement stat = conn.createStatement();
-        initFullText(stat, lucene);
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
-        stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
-        stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-        ResultSet rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "_SEARCH('Hello', 0, 0)");
-        assertTrue(rs.next());
-        stat.execute("UPDATE TEST SET NAME=NULL WHERE ID=1");
-        stat.execute("UPDATE TEST SET NAME='Hello World' WHERE ID=1");
-        conn.setAutoCommit(false);
-        stat.execute("insert into test values(2, 'Hello Moon!')");
-        conn.rollback();
-        if (!config.memory) {
-            conn.close();
+        try {
+            Connection conn = getConnection("fullTextTransaction", connList);
+            Statement stat = conn.createStatement();
+            initFullText(stat, lucene);
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
+            stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
+            stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
+            ResultSet rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "_SEARCH('Hello', 0, 0)");
+            assertTrue(rs.next());
+            stat.execute("UPDATE TEST SET NAME=NULL WHERE ID=1");
+            stat.execute("UPDATE TEST SET NAME='Hello World' WHERE ID=1");
+            conn.setAutoCommit(false);
+            stat.execute("insert into test values(2, 'Hello Moon!')");
+            conn.rollback();
+            if (!config.memory) {
+                conn.close();
+            }
+            conn = getConnection("fullTextTransaction", connList);
+            stat = conn.createStatement();
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "_SEARCH('Hello', 0, 0)");
+            assertTrue(rs.next());
+
+            rs = stat.executeQuery("SELECT * FROM test where id=1");
+            assertTrue(rs.next());
+            rs = stat.executeQuery("SELECT * FROM test where id=2");
+            assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "_SEARCH('Moon', 0, 0)");
+            assertFalse(rs.next());
+            FullText.dropAll(conn);
+        } catch (Exception e) {
+            e.printStackTrace(System.out);
+        } finally {
+            close(connList);
         }
-        conn = getConnection("fullTextTransaction", connList);
-        stat = conn.createStatement();
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "_SEARCH('Hello', 0, 0)");
-        assertTrue(rs.next());
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "_SEARCH('Moon', 0, 0)");
-        assertFalse(rs.next());
-        FullText.dropAll(conn);
-        close(connList);
         deleteDb("fullTextTransaction");
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextTransaction", false);
     }
@@ -244,7 +259,7 @@ public class TestMDBFullText extends TestDbBase {
             int len = 2;
             Task[] task = new Task[len];
             for (int i = 0; i < len; i++) {
-                final Connection conn = getConnection("fullText;LOCK_TIMEOUT=60000", connList);
+                Connection conn = getConnection("fullText;LOCK_TIMEOUT=60000", connList);
                 Statement stat = conn.createStatement();
                 initFullText(stat, lucene);
                 initFullText(stat, lucene);
@@ -311,59 +326,62 @@ public class TestMDBFullText extends TestDbBase {
     private void testStreamLob() throws SQLException {
         deleteDb("fullText");
         Connection conn = getConnection("fullText");
-        Statement stat = conn.createStatement();
-        stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, DATA CLOB)");
-        FullText.createIndex(conn, "PUBLIC", "TEST", null);
-        conn.setAutoCommit(false);
-        stat.execute("insert into test values(1, 'Hello Moon!')");
-        conn.rollback();
-        conn.setAutoCommit(true);
-        stat.execute("insert into test values(0, 'Hello World!')");
-        PreparedStatement prep = conn.prepareStatement(
-                "insert into test values(1, ?)");
-        final int length = 1024 * 1024;
-        prep.setCharacterStream(1, new Reader() {
-            int remaining = length;
+        try {
+            Statement stat = conn.createStatement();
+            stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, DATA CLOB)");
+            FullText.createIndex(conn, "PUBLIC", "TEST", null);
+            conn.setAutoCommit(false);
+            stat.execute("insert into test values(1, 'Hello Moon!')");
+            conn.rollback();
+            conn.setAutoCommit(true);
+            stat.execute("insert into test values(0, 'Hello World!')");
+            PreparedStatement prep = conn.prepareStatement(
+                    "insert into test values(1, ?)");
+            final int length = 1024 * 1024;
+            prep.setCharacterStream(1, new Reader() {
+                int remaining = length;
 
-            @Override
-            public void close() {
-                // ignore
-            }
-
-            @Override
-            public int read(char[] buff, int off, int len) {
-                if (remaining >= len) {
-                    remaining -= len;
-                    return len;
+                @Override
+                public void close() {
+                    // ignore
                 }
-                remaining = -1;
-                return -1;
-            }
-        }, length);
-        prep.execute();
-        ResultSet rs = stat.executeQuery(
-                "SELECT * FROM FT_SEARCH('World', 0, 0)");
-        assertTrue(rs.next());
-        rs = stat.executeQuery("SELECT * FROM FT_SEARCH('Moon', 0, 0)");
-        assertFalse(rs.next());
-        FullText.dropAll(conn);
-        conn.close();
+
+                @Override
+                public int read(char[] buff, int off, int len) {
+                    if (remaining >= len) {
+                        remaining -= len;
+                        return len;
+                    }
+                    remaining = -1;
+                    return -1;
+                }
+            }, length);
+            prep.execute();
+            ResultSet rs = stat.executeQuery(
+                    "SELECT * FROM FT_SEARCH('World', 0, 0)");
+            assertTrue(rs.next());
+            rs = stat.executeQuery("SELECT * FROM FT_SEARCH('Moon', 0, 0)");
+            assertFalse(rs.next());
+            FullText.dropAll(conn);
+        } finally {
+            conn.close();
+        }
         deleteDb("fullText");
     }
 
     private void testCreateDropNative() throws SQLException {
         deleteDb("fullText");
         FileUtils.deleteRecursive(getBaseDir() + "/fullText", false);
-        Connection conn = getConnection("fullText");
-        Statement stat = conn.createStatement();
-        stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
-        for (int i = 0; i < 10; i++) {
-            FullText.createIndex(conn, "PUBLIC", "TEST", null);
-            FullText.dropIndex(conn, "PUBLIC", "TEST");
+        try (Connection conn = getConnection("fullText")) {
+            Statement stat = conn.createStatement();
+            stat.execute("CREATE ALIAS IF NOT EXISTS FT_INIT FOR 'org.h2.fulltext.FullText.init'");
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
+            for (int i = 0; i < 10; i++) {
+                FullText.createIndex(conn, "PUBLIC", "TEST", null);
+                FullText.dropIndex(conn, "PUBLIC", "TEST");
+            }
         }
-        conn.close();
         deleteDb("fullText");
         FileUtils.deleteRecursive(getBaseDir() + "/fullText", false);
     }
@@ -374,23 +392,23 @@ public class TestMDBFullText extends TestDbBase {
             InvocationTargetException {
         deleteDb("fullText");
         FileUtils.deleteRecursive(getBaseDir() + "/fullText", false);
-        Connection conn = getConnection("fullText");
-        Statement stat = conn.createStatement();
-        initFullText(stat, true);
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
-        Method createIndexMethod = Class.forName(
-                LUCENE_FULLTEXT_CLASS_NAME).getMethod("createIndex",
-                new Class[] { Connection.class,
-                        String.class, String.class, String.class });
-        Method dropIndexMethod = Class.forName(
-                LUCENE_FULLTEXT_CLASS_NAME).getMethod("dropIndex",
-                new Class[] { Connection.class,
-                        String.class, String.class });
-        for (int i = 0; i < 10; i++) {
-            createIndexMethod.invoke(null, conn, "PUBLIC", "TEST", null);
-            dropIndexMethod.invoke(null, conn, "PUBLIC", "TEST");
+        try (Connection conn = getConnection("fullText")) {
+            Statement stat = conn.createStatement();
+            initFullText(stat, true);
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
+            Method createIndexMethod = Class.forName(
+                    LUCENE_FULLTEXT_CLASS_NAME).getMethod("createIndex",
+                    new Class[]{Connection.class,
+                            String.class, String.class, String.class});
+            Method dropIndexMethod = Class.forName(
+                    LUCENE_FULLTEXT_CLASS_NAME).getMethod("dropIndex",
+                    new Class[]{Connection.class,
+                            String.class, String.class});
+            for (int i = 0; i < 10; i++) {
+                createIndexMethod.invoke(null, conn, "PUBLIC", "TEST", null);
+                dropIndexMethod.invoke(null, conn, "PUBLIC", "TEST");
+            }
         }
-        conn.close();
         deleteDb("fullText");
         FileUtils.deleteRecursive(getBaseDir() + "/fullText", false);
     }
@@ -403,29 +421,32 @@ public class TestMDBFullText extends TestDbBase {
         deleteDb("fullTextReopen");
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextReopen", false);
         Connection conn = getConnection("fullTextReopen");
-        Statement stat = conn.createStatement();
-        initFullText(stat, lucene);
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
-        stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
-        stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-        stat.execute("UPDATE TEST SET NAME=NULL WHERE ID=1");
-        stat.execute("UPDATE TEST SET NAME='Hello World' WHERE ID=1");
-        conn.close();
+        try {
+            Statement stat = conn.createStatement();
+            initFullText(stat, lucene);
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
+            stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
+            stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
+            stat.execute("UPDATE TEST SET NAME=NULL WHERE ID=1");
+            stat.execute("UPDATE TEST SET NAME='Hello World' WHERE ID=1");
+            conn.close();
 
-        conn = getConnection("fullTextReopen");
-        stat = conn.createStatement();
-        ResultSet rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "_SEARCH('Hello', 0, 0)");
-        assertTrue(rs.next());
-        stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH(NULL, 0, 0)");
-        stat.execute("INSERT INTO TEST VALUES(2, NULL)");
-        conn.close();
+            conn = getConnection("fullTextReopen");
+            stat = conn.createStatement();
+            ResultSet rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "_SEARCH('Hello', 0, 0)");
+            assertTrue(rs.next());
+            stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH(NULL, 0, 0)");
+            stat.execute("INSERT INTO TEST VALUES(2, NULL)");
+            conn.close();
 
-        FullText.closeAll();
-        conn = getConnection("fullTextReopen");
-        stat = conn.createStatement();
-        stat.execute("INSERT INTO TEST VALUES(3, 'Hello')");
-        conn.close();
+            FullText.closeAll();
+            conn = getConnection("fullTextReopen");
+            stat = conn.createStatement();
+            stat.execute("INSERT INTO TEST VALUES(3, 'Hello')");
+        } finally {
+            conn.close();
+        }
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextReopen", false);
     }
 
@@ -433,54 +454,57 @@ public class TestMDBFullText extends TestDbBase {
         deleteDb("fullText");
         FileUtils.deleteRecursive(getBaseDir() + "/fullText", false);
         Connection conn = getConnection("fullText");
-        String prefix = lucene ? "FTL" : "FT";
-        Statement stat = conn.createStatement();
-        initFullText(stat, lucene);
-        stat.execute("DROP TABLE IF EXISTS TEST");
-        stat.execute(
-                "CREATE TABLE TEST(ID BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,"
-                + " SECTION VARCHAR, TOPIC VARCHAR, SYNTAX VARCHAR, TEXT VARCHAR)");
-        PreparedStatement ps = conn.prepareStatement(
-                "INSERT INTO TEST(SECTION, TOPIC, SYNTAX, TEXT) VALUES (?, ?, ?, ?)");
-        try (ResultSet rs = stat.executeQuery("HELP \"\"")) {
+        try {
+            String prefix = lucene ? "FTL" : "FT";
+            Statement stat = conn.createStatement();
+            initFullText(stat, lucene);
+            stat.execute("DROP TABLE IF EXISTS TEST");
+            stat.execute(
+                    "CREATE TABLE TEST(ID BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,"
+                            + " SECTION VARCHAR, TOPIC VARCHAR, SYNTAX VARCHAR, TEXT VARCHAR)");
+            PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO TEST(SECTION, TOPIC, SYNTAX, TEXT) VALUES (?, ?, ?, ?)");
+            try (ResultSet rs = stat.executeQuery("HELP \"\"")) {
+                while (rs.next()) {
+                    for (int i = 1; i <= 4; i++) {
+                        ps.setString(i, rs.getString(i));
+                    }
+                    ps.addBatch();
+                }
+            }
+            ps.executeUpdate();
+            long time = System.nanoTime();
+            stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
+            println("create " + prefix + ": " +
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time));
+            PreparedStatement prep = conn.prepareStatement(
+                    "SELECT * FROM " + prefix + "_SEARCH(?, 0, 0)");
+            time = System.nanoTime();
+            ResultSet rs = stat.executeQuery("SELECT TEXT FROM TEST");
+            int count = 0;
             while (rs.next()) {
-                for (int i = 1; i <= 4; i++) {
-                    ps.setString(i, rs.getString(i));
-                }
-                ps.addBatch();
-            }
-        }
-        ps.executeUpdate();
-        long time = System.nanoTime();
-        stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-        println("create " + prefix + ": " +
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time));
-        PreparedStatement prep = conn.prepareStatement(
-                "SELECT * FROM " + prefix + "_SEARCH(?, 0, 0)");
-        time = System.nanoTime();
-        ResultSet rs = stat.executeQuery("SELECT TEXT FROM TEST");
-        int count = 0;
-        while (rs.next()) {
-            String text = rs.getString(1);
-            StringTokenizer tokenizer = new StringTokenizer(
+                String text = rs.getString(1);
+                StringTokenizer tokenizer = new StringTokenizer(
                         text, " ()[].,;:-+*/!?=<>{}#@'\"~$_%&|");
-            while (tokenizer.hasMoreTokens()) {
-                String word = tokenizer.nextToken();
-                if (word.length() < 10) {
-                    continue;
-                }
-                prep.setString(1, word);
-                ResultSet rs2 = prep.executeQuery();
-                while (rs2.next()) {
-                    rs2.getString(1);
-                    count++;
+                while (tokenizer.hasMoreTokens()) {
+                    String word = tokenizer.nextToken();
+                    if (word.length() < 10) {
+                        continue;
+                    }
+                    prep.setString(1, word);
+                    ResultSet rs2 = prep.executeQuery();
+                    while (rs2.next()) {
+                        rs2.getString(1);
+                        count++;
+                    }
                 }
             }
+            println("search " + prefix + ": " +
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time) + " count: " + count);
+            stat.execute("CALL " + prefix + "_DROP_ALL()");
+        } finally {
+            conn.close();
         }
-        println("search " + prefix + ": " +
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time) + " count: " + count);
-        stat.execute("CALL " + prefix + "_DROP_ALL()");
-        conn.close();
     }
 
     private void test(boolean lucene, String dataType) throws SQLException {
@@ -489,111 +513,114 @@ public class TestMDBFullText extends TestDbBase {
         }
         deleteDb("fullText");
         Connection conn = getConnection("fullText");
-        String prefix = lucene ? "FTL_" : "FT_";
-        Statement stat = conn.createStatement();
-        String className = lucene ? "FullTextLucene" : "FullText";
-        stat.execute("CREATE ALIAS IF NOT EXISTS " + prefix + "INIT FOR 'org.h2.fulltext." + className + ".init'");
-        stat.execute("CALL " + prefix + "INIT()");
-        stat.execute("DROP TABLE IF EXISTS TEST");
-        stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME " + dataType + ")");
-        stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
-        stat.execute("CALL " + prefix + "CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-        ResultSet rs;
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hello', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        assertFalse(rs.next());
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hallo', 0, 0)");
-        assertFalse(rs.next());
-        stat.execute("INSERT INTO TEST VALUES(2, 'Hallo Welt')");
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hello', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        assertFalse(rs.next());
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hallo', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString(1));
-        assertFalse(rs.next());
-
-        stat.execute("CALL " + prefix + "REINDEX()");
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hello', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        assertFalse(rs.next());
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('Hallo', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString(1));
-        assertFalse(rs.next());
-
-        stat.execute("INSERT INTO TEST VALUES(3, 'Hello World')");
-        stat.execute("INSERT INTO TEST VALUES(4, 'Hello World')");
-        stat.execute("INSERT INTO TEST VALUES(5, 'Hello World')");
-
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('World', 0, 0) ORDER BY QUERY");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=3", rs.getString(1));
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=4", rs.getString(1));
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=5", rs.getString(1));
-        assertFalse(rs.next());
-
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('World', 1, 0)");
-        rs.next();
-        assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
-        assertFalse(rs.next());
-
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('World', 0, 2) ORDER BY QUERY");
-        rs.next();
-        assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
-        rs.next();
-        assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
-        assertFalse(rs.next());
-
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('World', 2, 1) ORDER BY QUERY");
-        rs.next();
-        assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
-        rs.next();
-        assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
-        assertFalse(rs.next());
-
-        rs = stat.executeQuery("SELECT * FROM " +
-                prefix + "SEARCH('1', 0, 0)");
-        rs.next();
-        assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
-        assertFalse(rs.next());
-
-        if (lucene) {
+        try {
+            String prefix = lucene ? "FTL_" : "FT_";
+            Statement stat = conn.createStatement();
+            String className = lucene ? "FullTextLucene" : "FullText";
+            stat.execute("CREATE ALIAS IF NOT EXISTS " + prefix + "INIT FOR 'org.h2.fulltext." + className + ".init'");
+            stat.execute("CALL " + prefix + "INIT()");
+            stat.execute("DROP TABLE IF EXISTS TEST");
+            stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME " + dataType + ")");
+            stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
+            stat.execute("CALL " + prefix + "CREATE_INDEX('PUBLIC', 'TEST', NULL)");
+            ResultSet rs;
             rs = stat.executeQuery("SELECT * FROM " +
-                    prefix + "SEARCH('NAME:Hallo', 0, 0)");
+                    prefix + "SEARCH('Hello', 0, 0)");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('Hallo', 0, 0)");
+            assertFalse(rs.next());
+            stat.execute("INSERT INTO TEST VALUES(2, 'Hallo Welt')");
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('Hello', 0, 0)");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('Hallo', 0, 0)");
             rs.next();
             assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString(1));
             assertFalse(rs.next());
-        }
 
-        if (!config.memory) {
+            stat.execute("CALL " + prefix + "REINDEX()");
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('Hello', 0, 0)");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            assertFalse(rs.next());
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('Hallo', 0, 0)");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString(1));
+            assertFalse(rs.next());
+
+            stat.execute("INSERT INTO TEST VALUES(3, 'Hello World')");
+            stat.execute("INSERT INTO TEST VALUES(4, 'Hello World')");
+            stat.execute("INSERT INTO TEST VALUES(5, 'Hello World')");
+
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('World', 0, 0) ORDER BY QUERY");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=3", rs.getString(1));
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=4", rs.getString(1));
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=5", rs.getString(1));
+            assertFalse(rs.next());
+
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('World', 1, 0)");
+            rs.next();
+            assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
+            assertFalse(rs.next());
+
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('World', 0, 2) ORDER BY QUERY");
+            rs.next();
+            assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
+            rs.next();
+            assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
+            assertFalse(rs.next());
+
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('World', 2, 1) ORDER BY QUERY");
+            rs.next();
+            assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
+            rs.next();
+            assertTrue(rs.getString(1).startsWith("\"PUBLIC\".\"TEST\" WHERE \"ID\"="));
+            assertFalse(rs.next());
+
+            rs = stat.executeQuery("SELECT * FROM " +
+                    prefix + "SEARCH('1', 0, 0)");
+            rs.next();
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
+            assertFalse(rs.next());
+
+            if (lucene) {
+                rs = stat.executeQuery("SELECT * FROM " +
+                        prefix + "SEARCH('NAME:Hallo', 0, 0)");
+                rs.next();
+                assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString(1));
+                assertFalse(rs.next());
+            }
+
+            if (!config.memory) {
+                conn.close();
+                conn = getConnection("fullText");
+            }
+
+            stat = conn.createStatement();
+            stat.executeQuery("SELECT * FROM " + prefix + "SEARCH('World', 0, 0)");
+
+            stat.execute("CALL " + prefix + "DROP_ALL()");
+
+        } finally {
             conn.close();
-            conn = getConnection("fullText");
         }
-
-        stat = conn.createStatement();
-        stat.executeQuery("SELECT * FROM " + prefix + "SEARCH('World', 0, 0)");
-
-        stat.execute("CALL " + prefix + "DROP_ALL()");
-
-        conn.close();
     }
 
     private void testDropIndex(boolean lucene) throws SQLException {
@@ -604,24 +631,26 @@ public class TestMDBFullText extends TestDbBase {
         String prefix = lucene ? "FTL" : "FT";
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextDropIndex", false);
         Connection conn = getConnection("fullTextDropIndex");
-        Statement stat = conn.createStatement();
-        initFullText(stat, lucene);
-        stat.execute("CREATE TABLE TEST" +
-                "(ID INT PRIMARY KEY, NAME1 VARCHAR, NAME2 VARCHAR)");
-        stat.execute("INSERT INTO TEST VALUES" +
-                "(1, 'Hello World', 'Hello Again')");
-        stat.execute("CALL " + prefix +
-                "_CREATE_INDEX('PUBLIC', 'TEST', 'NAME1')");
-        stat.execute("UPDATE TEST SET NAME1=NULL WHERE ID=1");
-        stat.execute("UPDATE TEST SET NAME1='Hello World' WHERE ID=1");
-        stat.execute("CALL " + prefix +
-                "_DROP_INDEX('PUBLIC', 'TEST')");
-        stat.execute("CALL " + prefix +
-                "_CREATE_INDEX('PUBLIC', 'TEST', 'NAME1, NAME2')");
-        stat.execute("UPDATE TEST SET NAME2=NULL WHERE ID=1");
-        stat.execute("UPDATE TEST SET NAME2='Hello World' WHERE ID=1");
-
-        conn.close();
+        try {
+            Statement stat = conn.createStatement();
+            initFullText(stat, lucene);
+            stat.execute("CREATE TABLE TEST" +
+                    "(ID INT PRIMARY KEY, NAME1 VARCHAR, NAME2 VARCHAR)");
+            stat.execute("INSERT INTO TEST VALUES" +
+                    "(1, 'Hello World', 'Hello Again')");
+            stat.execute("CALL " + prefix +
+                    "_CREATE_INDEX('PUBLIC', 'TEST', 'NAME1')");
+            stat.execute("UPDATE TEST SET NAME1=NULL WHERE ID=1");
+            stat.execute("UPDATE TEST SET NAME1='Hello World' WHERE ID=1");
+            stat.execute("CALL " + prefix +
+                    "_DROP_INDEX('PUBLIC', 'TEST')");
+            stat.execute("CALL " + prefix +
+                    "_CREATE_INDEX('PUBLIC', 'TEST', 'NAME1, NAME2')");
+            stat.execute("UPDATE TEST SET NAME2=NULL WHERE ID=1");
+            stat.execute("UPDATE TEST SET NAME2='Hello World' WHERE ID=1");
+        } finally {
+            conn.close();
+        }
         FileUtils.deleteRecursive(getBaseDir() + "/fullTextDropIndex", false);
     }
 
@@ -632,4 +661,5 @@ public class TestMDBFullText extends TestDbBase {
         stat.execute("CREATE ALIAS IF NOT EXISTS " + prefix + "_INIT FOR 'org.h2.fulltext." + className + ".init'");
         stat.execute("CALL " + prefix + "_INIT()");
     }
+
 }

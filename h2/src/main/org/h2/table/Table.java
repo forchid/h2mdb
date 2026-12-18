@@ -523,7 +523,7 @@ public abstract class Table extends SchemaObject {
      */
     public void updateRows(SessionLocal session, LocalResult rows, Runnable cancellationCheck) {
         // in case we need to undo the update
-        SessionLocal.Savepoint rollback = session.setSavepoint();
+        SessionLocal.Savepoint savepoint = session.setSavepoint();
         // remove the old rows
         int rowScanCount = 0;
         while (rows.next()) {
@@ -537,7 +537,7 @@ public abstract class Table extends SchemaObject {
             } catch (DbException e) {
                 if (e.getErrorCode() == ErrorCode.CONCURRENT_UPDATE_1
                         || e.getErrorCode() == ErrorCode.ROW_NOT_FOUND_WHEN_DELETING_1) {
-                    session.rollbackTo(rollback);
+                    session.rollbackTo(savepoint);
                 }
                 throw e;
             }
@@ -554,11 +554,12 @@ public abstract class Table extends SchemaObject {
                 addRow(session, n);
             } catch (DbException e) {
                 if (e.getErrorCode() == ErrorCode.CONCURRENT_UPDATE_1) {
-                    session.rollbackTo(rollback);
+                    session.rollbackTo(savepoint);
                 }
                 throw e;
             }
         }
+        session.commitTo(savepoint);
     }
 
     public CopyOnWriteArrayList<TableView> getDependentViews() {
@@ -1155,6 +1156,14 @@ public abstract class Table extends SchemaObject {
                 trigger.fire(session, type, beforeAction);
             }
         }
+    }
+
+    public void fireCommit() {
+        // NOOP
+    }
+
+    public void fireRollback() {
+        // NOOP
     }
 
     /**

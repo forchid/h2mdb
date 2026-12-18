@@ -138,6 +138,11 @@ public class MDBStoreEngine implements StoreEngine {
     }
 
     @Override
+    public boolean isSingleWriter() {
+        return true;
+    }
+
+    @Override
     public boolean isClosed() {
         return this.mdbStore.isClosed();
     }

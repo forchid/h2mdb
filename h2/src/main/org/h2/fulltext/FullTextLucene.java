@@ -323,14 +323,7 @@ public class FullTextLucene extends FullText {
             IndexAccess access = INDEX_ACCESS.get(path);
             while (access == null) {
                 try {
-                    Directory indexDir = path.startsWith(IN_MEMORY_PREFIX) ?
-                            new ByteBuffersDirectory() : FSDirectory.open(Paths.get(path));
-                    Analyzer analyzer = new StandardAnalyzer();
-                    IndexWriterConfig conf = new IndexWriterConfig(analyzer);
-                    conf.setOpenMode(IndexWriterConfig.OpenMode.CREATE_OR_APPEND);
-                    IndexWriter writer = new IndexWriter(indexDir, conf);
-                    //see https://cwiki.apache.org/confluence/display/lucene/NearRealtimeSearch
-                    access = new IndexAccess(writer);
+                    access = IndexAccess.open(path);
                 } catch (IndexFormatTooOldException e) {
                     reindex(conn);
                     continue;
@@ -519,6 +512,7 @@ public class FullTextLucene extends FullText {
         private IndexAccess indexAccess;
 
         private final FieldType DOC_ID_FIELD_TYPE;
+        private boolean singleWriter;
 
         public FullTextTrigger() {
             DOC_ID_FIELD_TYPE = new FieldType(TextField.TYPE_STORED);
@@ -597,20 +591,42 @@ public class FullTextLucene extends FullText {
         @Override
         public void fire(Connection conn, Object[] oldRow, Object[] newRow)
                 throws SQLException {
+            boolean commitIndex = !isSingleWriter();
             if (oldRow != null) {
                 if (newRow != null) {
                     // update
                     if (hasChanged(oldRow, newRow, indexColumns)) {
                         delete(oldRow, false);
-                        insert(newRow, true);
+                        insert(newRow, commitIndex);
                     }
                 } else {
                     // delete
-                    delete(oldRow, true);
+                    delete(oldRow, commitIndex);
                 }
             } else if (newRow != null) {
                 // insert
-                insert(newRow, true);
+                insert(newRow, commitIndex);
+            }
+        }
+
+        @Override
+        public boolean isSingleWriter() {
+            return this.singleWriter;
+        }
+
+        public void setSingleWriter(boolean singleWriter) {
+            this.singleWriter = singleWriter;
+        }
+
+        public void fireCommit() throws SQLException {
+            if (isSingleWriter()) {
+                commitIndex();
+            }
+        }
+
+        public void fireRollback() throws SQLException {
+            if (isSingleWriter()) {
+                rollbackIndex();
             }
         }
 
@@ -629,6 +645,18 @@ public class FullTextLucene extends FullText {
         void commitIndex() throws SQLException {
             try {
                 indexAccess.commit();
+            } catch (IOException e) {
+                throw convertException(e);
+            }
+        }
+
+        /**
+         * Rollback all changes to the Lucene index.
+         * @throws SQLException on failure
+         */
+        void rollbackIndex() throws SQLException {
+            try {
+                indexAccess.rollback();
             } catch (IOException e) {
                 throw convertException(e);
             }
@@ -730,15 +758,49 @@ public class FullTextLucene extends FullText {
         /**
          * The index writer.
          */
-        final IndexWriter writer;
+        private IndexWriter writer;
+        private final String path;
 
         /**
          * The index searcher.
          */
         private IndexSearcher searcher;
 
-        IndexAccess(IndexWriter writer) throws IOException {
+        IndexAccess(IndexWriter writer, String path) throws IOException {
             this.writer = writer;
+            this.path = path;
+            initializeSearcher();
+        }
+
+        static IndexAccess open(String path) throws IOException {
+            IndexWriter writer = openIndex(path);
+            boolean failed = true;
+            try {
+                IndexAccess access = new IndexAccess(writer, path);
+                failed = false;
+                return access;
+            } finally {
+                if (failed) {
+                    writer.close();
+                }
+            }
+        }
+
+        private static IndexWriter openIndex(String path) throws IOException {
+            Directory indexDir = path.startsWith(IN_MEMORY_PREFIX) ?
+                    new ByteBuffersDirectory() : FSDirectory.open(Paths.get(path));
+            Analyzer analyzer = new StandardAnalyzer();
+            IndexWriterConfig conf = new IndexWriterConfig(analyzer);
+            conf.setOpenMode(IndexWriterConfig.OpenMode.CREATE_OR_APPEND);
+            //see https://cwiki.apache.org/confluence/display/lucene/NearRealtimeSearch
+            return new IndexWriter(indexDir, conf);
+        }
+
+        private void reopen() throws IOException {
+            if (this.writer.isOpen()) {
+                this.writer.close();
+            }
+            this.writer = openIndex(this.path);
             initializeSearcher();
         }
 
@@ -778,6 +840,17 @@ public class FullTextLucene extends FullText {
             writer.commit();
             returnSearcher(searcher);
             searcher = new IndexSearcher(DirectoryReader.open(writer));
+        }
+
+        /**
+         * Rollback the changes.
+         * @throws IOException on failure
+         */
+        public synchronized void rollback() throws IOException {
+            if (this.writer.isOpen()) {
+                this.writer.rollback();
+                reopen();
+            }
         }
 
         /**

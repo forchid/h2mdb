@@ -23,6 +23,7 @@ import org.h2.mode.DefaultNullOrdering;
 import org.h2.result.Row;
 import org.h2.result.SearchRow;
 import org.h2.result.SortOrder;
+import org.h2.schema.TriggerObject;
 import org.h2.storage.db.StoreTable;
 import org.h2.table.Column;
 import org.h2.table.IndexColumn;
@@ -86,6 +87,26 @@ public class MDBTable extends StoreTable {
 
     public String getMapName() {
         return this.primaryIndex.getMapName();
+    }
+
+    @Override
+    public void fireCommit() {
+        List<TriggerObject> triggers = getTriggers();
+        if (triggers != null) {
+            for (TriggerObject trigger : triggers) {
+                trigger.fireCommit();
+            }
+        }
+    }
+
+    @Override
+    public void fireRollback() {
+        List<TriggerObject> triggers = getTriggers();
+        if (triggers != null) {
+            for (TriggerObject trigger : triggers) {
+                trigger.fireRollback();
+            }
+        }
     }
 
     @Override

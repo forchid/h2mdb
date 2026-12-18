@@ -203,21 +203,27 @@ final class FullTextSettings {
      * @return the prepared statement
      * @throws SQLException on failure
      */
-    synchronized PreparedStatement prepare(Connection conn, String sql) throws SQLException {
-        SoftValuesHashMap<String, PreparedStatement> c = cache.get(conn);
-        if (c == null) {
-            c = new SoftValuesHashMap<>();
-            cache.put(conn, c);
+    PreparedStatement prepare(Connection conn, String sql) throws SQLException {
+        SoftValuesHashMap<String, PreparedStatement> c;
+        synchronized (this.cache) {
+            c = cache.get(conn);
+            if (c == null) {
+                c = new SoftValuesHashMap<>();
+                cache.put(conn, c);
+            }
         }
-        PreparedStatement prep = c.get(sql);
-        if (prep != null && prep.getConnection().isClosed()) {
-            prep = null;
+
+        synchronized (c) {
+            PreparedStatement prep = c.get(sql);
+            if (prep != null && prep.getConnection().isClosed()) {
+                prep = null;
+            }
+            if (prep == null) {
+                prep = conn.prepareStatement(sql);
+                c.put(sql, prep);
+            }
+            return prep;
         }
-        if (prep == null) {
-            prep = conn.prepareStatement(sql);
-            c.put(sql, prep);
-        }
-        return prep;
     }
 
     /**

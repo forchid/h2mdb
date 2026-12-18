@@ -1804,6 +1804,10 @@ public final class Database implements DataHandler, CastDataProvider {
         return readOnly;
     }
 
+    public boolean isSingleWriter() {
+        return this.store.isSingleWriter();
+    }
+
     public int getWriteDelay() {
         return store.getAutoCommitDelay();
     }

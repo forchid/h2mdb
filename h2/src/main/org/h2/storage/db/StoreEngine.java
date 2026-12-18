@@ -216,4 +216,8 @@ public interface StoreEngine {
                                         int[] distinctIndexes, int visibleColumnCount, int resultColumnCount,
                                         SortOrder sort);
 
+    default boolean isSingleWriter() {
+        return false;
+    }
+
 }

@@ -746,6 +746,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 }
                 removeTemporaryLobs(true);
                 doRemoveLobs();
+                fireUpdatedTables(true);
                 tx.commit();
                 committed = true;
                 markUsedTablesAsUpdated();
@@ -784,6 +785,21 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             for (Table t : array) {
                 if (t instanceof StoreTable) {
                     ((StoreTable) t).setModificationDataId(nextModificationDataId);
+                }
+            }
+        }
+    }
+
+    private void fireUpdatedTables(boolean commit) {
+        if (!this.updates.isEmpty()) {
+            if (commit) {
+                Table[] array = this.updates.toArray(new Table[0]);
+                for (Table t : array) {
+                    t.fireCommit();
+                }
+            } else {
+                for (Table t : this.updates) {
+                    t.fireRollback();
                 }
             }
         }
@@ -926,6 +942,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         if (tx != null) {
             markUsedTablesAsUpdated();
             if (savepoint == null) {
+                fireUpdatedTables(false);
                 tx.rollback();
                 transaction = null;
             } else {
@@ -1858,13 +1875,31 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * set, and deletes all temporary files held by the result sets.
      */
     public void endStatement() {
+        endStatement(null);
+    }
+
+    public void endStatement(Savepoint savepoint) {
         setCurrentCommand(null);
-        Tx tx = transaction;
+        Tx tx = this.transaction;
         if (tx != null) {
             tx.markStatementEnd();
+            // In LMDB, it's important that committing savepoint
+            // for releasing transaction resources.
+            commitTo (savepoint);
         }
-        startStatement = -1;
-        statementModificationDataId = 0L;
+        this.startStatement = -1;
+        this.statementModificationDataId = 0L;
+    }
+
+    public void commitTo(Savepoint savepoint) {
+        if (savepoint != null) {
+            long sp = savepoint.transactionSavepoint;
+            Tx tx = this.transaction;
+            if (sp != -1 && tx != null) {
+                savepoint.transactionSavepoint = -1;
+                tx.commitToSavepoint(sp);
+            }
+        }
     }
 
     /**
@@ -2270,6 +2305,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         } else {
             THREAD_LOCAL_SESSION.set(oldSession);
         }
+    }
+
+    public boolean isSingleWriter() {
+        Database db = getDatabase();
+        return db.isSingleWriter();
     }
 
     public boolean isReadOnly() {

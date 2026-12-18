@@ -81,6 +81,22 @@ public interface Trigger {
     void fire(Connection conn, Object[] oldRow, Object[] newRow)
             throws SQLException;
 
+    default boolean isSingleWriter() {
+        return false;
+    }
+
+    default void setSingleWriter(boolean singleWriter) {
+
+    }
+
+    default void fireCommit() throws SQLException {
+
+    }
+
+    default void fireRollback() throws SQLException {
+
+    }
+
     /**
      * This method is called when the database is closed.
      * If the method throws an exception, it will be logged, but

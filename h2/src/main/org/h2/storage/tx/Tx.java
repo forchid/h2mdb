@@ -62,6 +62,13 @@ public interface Tx {
     void commit();
 
     /**
+     * Commit the subtransaction for releasing resources.
+     */
+    default void commitToSavepoint(long savepoint) {
+        // NOOP
+    }
+
+    /**
      * Roll the transaction back. Afterward, this transaction is closed.
      */
     void rollback();

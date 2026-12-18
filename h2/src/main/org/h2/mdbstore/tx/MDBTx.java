@@ -163,6 +163,15 @@ public class MDBTx implements Tx {
         }
     }
 
+    @Override
+    public void commitToSavepoint(long savepoint) {
+        try {
+            this.mdbSession.commitToSavepoint(savepoint);
+        } catch (LmdbException e) {
+            throw convertLmdbException(e);
+        }
+    }
+
     void doCommit() {
         this.mdbSession.commit();
     }

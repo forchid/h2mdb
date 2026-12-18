@@ -172,6 +172,10 @@ public class MDBSession implements AutoCloseable {
         execute(this.store::commit, true);
     }
 
+    public void commitToSavepoint(long savepointId) {
+        execute(() -> this.store.commitToSavepoint(savepointId));
+    }
+
     /**
      * Rollback the session transaction, ignore if no active one.
      */

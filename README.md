@@ -21,13 +21,38 @@ More information: https://h2database.com
 * lmdbjava more information: https://github.com/lmdbjava/lmdbjava
 
 ## Example code
+Enable the MDB storage engine in h2Database
+```java
+import java.sql.*;
+
+class MDBEngineExample {
+
+    public static void main(String... a) throws Exception {
+        String url = "jdbc:h2:./test;MDB_STORE=true";
+        try (Connection conn = DriverManager.getConnection(url, "sa", "")) {
+            Statement stat = conn.createStatement();
+            stat.execute("create table test(id int, name varchar)");
+            stat.execute("insert into test values (2, 'a'), (1, 'a')");
+            stat.execute("create index on test(name)");
+            String query = "select id from test where name = 'a' order by id";
+            ResultSet rs = stat.executeQuery(query);
+            rs.next();
+            System.out.println(rs.getInt(1)); // 1
+            rs.next();
+            System.out.println(rs.getInt(1)); // 2
+            rs.close();
+            stat.close();
+        }
+    }
+}
+```
+
 The following code shows the basic usage of MDBStore.
 ```java
 class MDBStoreExample {
 
     public static void main(String... a) {
-        String fileName = "test.mdb";
-        try (MDBStore s = MDBStore.open(fileName)) {
+        try (MDBStore s = MDBStore.open("test.mdb")) {
             // By default, a thread-bound transaction is initiated.
             // Create/get the map named "data"
             MDBMap<Integer, String> map = s.openMap("data");
@@ -47,8 +72,7 @@ import org.h2.mdbstore.*;
 class MDBSessionExample {
 
     public static void main(String... a) throws Exception {
-        String fileName = "test.mdb";
-        try (MDBStore s = MDBStore.open(fileName);
+        try (MDBStore s = MDBStore.open("test.mdb");
              MDBSession session = s.openSession()) {
             // By default, a transaction is initiated when accessing the MDBStore.
             // Create/get the map named "data"
@@ -65,6 +89,7 @@ class MDBSessionExample {
             }, "worker");
             t.start();
             t.join();
+            System.out.println(map.get(1));
         }
     }
     

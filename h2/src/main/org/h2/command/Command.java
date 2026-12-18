@@ -221,16 +221,16 @@ public abstract class Command implements CommandInterface {
                     }
                 }
             } catch (DbException e) {
-                e = e.addSQL(sql);
-                SQLException s = e.getSQLException();
+                DbException ex = e.addSQL(sql);
+                SQLException s = ex.getSQLException();
                 database.exceptionThrown(s, sql);
                 if (s.getErrorCode() == ErrorCode.OUT_OF_MEMORY) {
                     callStop = false;
                     database.shutdownImmediately();
-                    throw e;
+                    throw ex;
                 }
                 database.checkPowerOff();
-                throw e;
+                throw ex;
             } finally {
                 session.resetThreadLocalSession(oldSession);
                 session.endStatement();
@@ -300,11 +300,14 @@ public abstract class Command implements CommandInterface {
         this.session.startStatementWithinTransaction(this);
         DbException ex = null;
         Session oldSession = session.setThreadLocalSession();
+        boolean failed = true;
         try {
             while (true) {
                 database.checkPowerOff();
                 try {
-                    return update(generatedKeysRequest);
+                    ResultWithGeneratedKeys r = update(generatedKeysRequest);
+                    failed = false;
+                    return r;
                 } catch (DbException e) {
                     // cannot retry some commands
                     if (!isRetryable() || e.getSQLException() instanceof SQLNonTransientException) {
@@ -320,13 +323,13 @@ public abstract class Command implements CommandInterface {
                 }
             }
         } catch (DbException e) {
-            e = e.addSQL(sql);
-            SQLException s = e.getSQLException();
+            DbException de = e.addSQL(sql);
+            SQLException s = de.getSQLException();
             database.exceptionThrown(s, sql);
             if (s.getErrorCode() == ErrorCode.OUT_OF_MEMORY) {
                 callStop = false;
                 database.shutdownImmediately();
-                throw e;
+                throw de;
             }
             try {
                 database.checkPowerOff();
@@ -338,14 +341,14 @@ public abstract class Command implements CommandInterface {
                     session.rollbackTo(savepoint);
                 }
             } catch (Throwable nested) {
-                e.addSuppressed(nested);
+                de.addSuppressed(nested);
             }
-            ex = e;
-            throw e;
+            ex = de;
+            throw de;
         } finally {
             session.resetThreadLocalSession(oldSession);
             try {
-                session.endStatement();
+                session.endStatement(failed? null: savepoint);
                 if (callStop) {
                     stop(commitIfAutoCommit);
                 }
