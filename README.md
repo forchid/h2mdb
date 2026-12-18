@@ -1,7 +1,7 @@
 [![CI](h2/src/docsrc/images/h2-logo-2.png)](https://github.com/h2database/h2database/actions?query=workflow%3ACI)
-# Welcome to H2MDB, the Java SQL database H2 Over LMDB.
+# Welcome to H2MDB, the Java SQL database H2 over LMDB.
 
-## The main features of H2MDB are:
+## The main features of h2mdb are:
 
 * Very fast, open source, JDBC API
 * Embedded and server modes; disk-based, in-memory or memory-mapped databases
@@ -15,11 +15,6 @@
 
 More information: https://h2database.com
 
-## Related projects
-
-* LMDB more information: https://symas.com/lmdb.php
-* lmdbjava more information: https://github.com/lmdbjava/lmdbjava
-
 ## Example code
 Enable the MDB storage engine in h2Database
 ```java
@@ -31,6 +26,7 @@ class MDBEngineExample {
         String url = "jdbc:h2:./test;MDB_STORE=true";
         try (Connection conn = DriverManager.getConnection(url, "sa", "")) {
             Statement stat = conn.createStatement();
+            stat.execute("drop table if exists test");
             stat.execute("create table test(id int, name varchar)");
             stat.execute("insert into test values (2, 'a'), (1, 'a')");
             stat.execute("create index on test(name)");
@@ -108,3 +104,8 @@ class MDBSessionExample {
 * [Issue tracker](https://github.com/h2database/h2database/issues) for bug reports and feature requests
 * [Mailing list / forum](https://groups.google.com/g/h2-database) for questions about H2
 * ['h2' tag on Stack Overflow](https://stackoverflow.com/questions/tagged/h2) for other questions (Hibernate with H2 etc.)
+
+## Related projects
+
+* LMDB more information: https://symas.com/lmdb.php
+* lmdbjava more information: https://github.com/lmdbjava/lmdbjava
