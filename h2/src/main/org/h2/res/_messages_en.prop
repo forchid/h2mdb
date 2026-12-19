@@ -26,6 +26,7 @@
 23514=Check constraint invalid: {0}
 25000=Invalid transaction state: {0}
 25006=Write in a read only transaction: {0}
+25P02=Current transaction is aborted, commands ignored until transaction rollback
 28000=Wrong user name or password
 40001=Deadlock detected. The current transaction was rolled back. Details: {0}
 42000=Syntax error in SQL statement {0}

@@ -800,7 +800,7 @@ public class TestMDBTransaction extends TestDbBase {
                 assertThrows(
                         ErrorCode.REFERENTIAL_INTEGRITY_VIOLATED_PARENT_MISSING_1, s2).
                         executeUpdate("insert into B values('two', 1)");
-                c2.commit();
+                c2.rollback();
                 c1.rollback();
             }
         }

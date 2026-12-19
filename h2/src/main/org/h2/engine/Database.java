@@ -54,6 +54,7 @@ import org.h2.schema.Sequence;
 import org.h2.schema.TriggerObject;
 import org.h2.security.auth.Authenticator;
 import org.h2.storage.db.StoreEngine;
+import org.h2.storage.tx.TxEngine;
 import org.h2.store.DataHandler;
 import org.h2.store.FileLock;
 import org.h2.store.FileLockMethod;
@@ -1806,6 +1807,11 @@ public final class Database implements DataHandler, CastDataProvider {
 
     public boolean isSingleWriter() {
         return this.store.isSingleWriter();
+    }
+
+    public boolean supportsAbortedTx() {
+        TxEngine txEngine = this.store.getTransactionStore();
+        return txEngine.supportsAbortedTx();
     }
 
     public int getWriteDelay() {

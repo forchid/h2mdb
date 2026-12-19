@@ -158,10 +158,14 @@ public abstract class Command implements CommandInterface {
 
     @Override
     public void stop(boolean commitIfAutoCommit) {
-        if (session.isOpen()) {
-            commitIfNonTransactional();
-            if (commitIfAutoCommit && isTransactional() && session.getAutoCommit()) {
-                session.commit(false);
+        if (this.session.isOpen()) {
+            finishIfNonTransactional();
+            if (commitIfAutoCommit && isTransactional() && this.session.getAutoCommit()) {
+                if (this.session.isTransactionAborted()) {
+                    this.session.rollback();
+                } else {
+                    this.session.commit(false);
+                }
             }
         }
         if (trace.isInfoEnabled() && startTimeNanos != 0L) {
@@ -193,6 +197,7 @@ public abstract class Command implements CommandInterface {
             session.startStatementWithinTransaction(this);
             Session oldSession = session.setThreadLocalSession();
             try {
+                checkTransactionNotAborted();
                 while (true) {
                     database.checkPowerOff();
                     try {
@@ -205,11 +210,13 @@ public abstract class Command implements CommandInterface {
                     } catch (DbException e) {
                         // cannot retry some commands
                         if (!isRetryable()) {
+                            this.session.markTransactionAborted();
                             throw e;
                         }
                         start = filterConcurrentUpdate(e, start);
                     } catch (OutOfMemoryError e) {
                         callStop = false;
+                        this.session.markTransactionAborted();
                         // there is a serious problem:
                         // the transaction may be applied partially
                         // in this case we need to panic:
@@ -217,6 +224,7 @@ public abstract class Command implements CommandInterface {
                         database.shutdownImmediately();
                         throw DbException.convert(e);
                     } catch (Throwable e) {
+                        this.session.markTransactionAborted();
                         throw DbException.convert(e);
                     }
                 }
@@ -271,7 +279,8 @@ public abstract class Command implements CommandInterface {
                 }
                 long updateCount;
                 try {
-                    ResultWithGeneratedKeys result = executeUpdate(generatedKeysRequest, i + 1 == size);
+                    boolean isLast = (i + 1 == size);
+                    ResultWithGeneratedKeys result = executeUpdate(generatedKeysRequest, isLast);
                     updateCount = result.getUpdateCount();
                     if (generatedKeys != null) {
                         ResultInterface keys = result.getGeneratedKeys();
@@ -279,13 +288,14 @@ public abstract class Command implements CommandInterface {
                             generatedKeys.add(keys);
                         }
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     exceptions.add(DbException.toSQLException(e));
                     updateCount = Statement.EXECUTE_FAILED;
                 }
                 updateCounts[i] = updateCount;
             }
-            return new BatchResult(updateCounts, generatedKeys != null ? generatedKeys.getResult() : null, exceptions);
+            ResultInterface keys = generatedKeys != null ? generatedKeys.getResult() : null;
+            return new BatchResult(updateCounts, keys, exceptions);
         } finally {
             session.unlock();
         }
@@ -295,34 +305,37 @@ public abstract class Command implements CommandInterface {
         long start = 0;
         boolean callStop = true;
         Database database = getDatabase();
-        commitIfNonTransactional();
-        SessionLocal.Savepoint savepoint = trySetSavepoint();
+        finishIfNonTransactional();
+        SessionLocal.Savepoint savepoint = this.session.trySetSavepoint();
         this.session.startStatementWithinTransaction(this);
         DbException ex = null;
         Session oldSession = session.setThreadLocalSession();
-        boolean failed = true;
         try {
+            checkTransactionNotAborted();
             while (true) {
                 database.checkPowerOff();
                 try {
-                    ResultWithGeneratedKeys r = update(generatedKeysRequest);
-                    failed = false;
-                    return r;
+                    return update(generatedKeysRequest);
                 } catch (DbException e) {
+                    SQLException se = e.getSQLException();
                     // cannot retry some commands
-                    if (!isRetryable() || e.getSQLException() instanceof SQLNonTransientException) {
+                    if (!isRetryable() || se instanceof SQLNonTransientException) {
+                        this.session.markTransactionAborted();
                         throw e;
                     }
                     start = filterConcurrentUpdate(e, start);
                 } catch (OutOfMemoryError e) {
+                    this.session.markTransactionAborted();
                     callStop = false;
                     database.shutdownImmediately();
                     throw DbException.convert(e);
                 } catch (Throwable e) {
+                    this.session.markTransactionAborted();
                     throw DbException.convert(e);
                 }
             }
         } catch (DbException e) {
+            this.session.markTransactionAborted();
             DbException de = e.addSQL(sql);
             SQLException s = de.getSQLException();
             database.exceptionThrown(s, sql);
@@ -336,8 +349,6 @@ public abstract class Command implements CommandInterface {
                 if (s.getErrorCode() == ErrorCode.DEADLOCK_1) {
                     session.rollback();
                 } else if (savepoint != null) {
-                    // Note that here mustn't rollback when no savepoint, otherwise this
-                    // can cause data loss, eg. `after trigger` commit or rollback error.
                     session.rollbackTo(savepoint);
                 }
             } catch (Throwable nested) {
@@ -348,7 +359,7 @@ public abstract class Command implements CommandInterface {
         } finally {
             session.resetThreadLocalSession(oldSession);
             try {
-                session.endStatement(failed? null: savepoint);
+                session.endStatement();
                 if (callStop) {
                     stop(commitIfAutoCommit);
                 }
@@ -362,38 +373,32 @@ public abstract class Command implements CommandInterface {
         }
     }
 
-    /**
-     * Note that using savepoint isn't necessary for non-transactional commands.
-     * So setting savepoint as `null` for these commands, and some transaction
-     * commands such as `begin`, `commit` and `rollback` don't need savepoint.
-     *
-     * @return a savepoint instance, or null if a savepoint not necessary
-     */
-    private SessionLocal.Savepoint trySetSavepoint() {
-        if (isTransactional()) {
+    private void checkTransactionNotAborted() throws DbException {
+        if (this.session.isTransactionAborted()) {
             switch (getCommandType()) {
-                case CommandInterface.SET_AUTOCOMMIT_TRUE:
-                case CommandInterface.SET_AUTOCOMMIT_FALSE:
-                case CommandInterface.BEGIN:
-                case CommandInterface.COMMIT:
                 case CommandInterface.ROLLBACK:
-                case CommandInterface.COMMIT_TRANSACTION:
-                case CommandInterface.ROLLBACK_TRANSACTION:
-                    return null;
+                case CommandInterface.ROLLBACK_TO_SAVEPOINT:
+                case CommandInterface.SHUTDOWN:
+                case CommandInterface.SHUTDOWN_IMMEDIATELY:
+                case CommandInterface.SHUTDOWN_COMPACT:
+                case CommandInterface.SHUTDOWN_DEFRAG:
+                    return;
                 default:
-                    return this.session.setSavepoint();
+                    throw DbException.get(ErrorCode.EXECUTE_IN_ABORTED_TRANSACTION);
             }
-        } else {
-            return null;
         }
     }
 
-    private void commitIfNonTransactional() {
+    private void finishIfNonTransactional() {
         if (!isTransactional()) {
-            boolean autoCommit = session.getAutoCommit();
-            session.commit(true);
-            if (!autoCommit && session.getAutoCommit()) {
-                session.begin();
+            boolean autoCommit = this.session.getAutoCommit();
+            if (this.session.isTransactionAborted()) {
+                this.session.rollback();
+            } else {
+                this.session.commit(true);
+            }
+            if (!autoCommit && this.session.getAutoCommit()) {
+                this.session.begin();
             }
         }
     }

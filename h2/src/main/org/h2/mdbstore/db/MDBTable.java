@@ -183,23 +183,14 @@ public class MDBTable extends StoreTable {
     public void removeRow(SessionLocal session, Row row) {
         // Here don't use the savepoint or nested tx for its poor perf
         // in LMDB when batch removal.
-        List<Index> indexes = this.indexes;
-        int i = indexes.size(), n = i;
         try {
+            List<Index> indexes = this.indexes;
+            int i = indexes.size();
             while (i > 0) {
                 Index index = indexes.get(--i);
                 index.remove(session, row);
             }
         } catch (Throwable e) {
-            try {
-                // Do rollback.
-                while (i < n) {
-                    Index index = indexes.get(i++);
-                    index.add(session, row);
-                }
-            } catch (Throwable nested) {
-                e.addSuppressed(nested);
-            }
             throw DbException.convert(e);
         }
         session.registerTableAsUpdated(this);
@@ -232,8 +223,8 @@ public class MDBTable extends StoreTable {
                 ++i;
             }
         } catch (Throwable e) {
+            // Here do rollback for handling duplicated key.
             try {
-                // Do rollback.
                 while (i > 0) {
                     Index index = indexes.get(--i);
                     index.remove(session, row);
@@ -257,23 +248,11 @@ public class MDBTable extends StoreTable {
         newRow.setKey(oldRow.getKey());
         // Here don't use the savepoint or nested tx for its poor perf
         // in LMDB when batch insertion or removal.
-        List<Index> indexes = this.indexes;
-        int i = 0;
         try {
-            for (Index index : indexes) {
+            for (Index index : this.indexes) {
                 index.update(session, oldRow, newRow);
-                ++i;
             }
         } catch (Throwable e) {
-            try {
-                // Do rollback.
-                while (i > 0) {
-                    Index index = indexes.get(--i);
-                    index.update(session, newRow, oldRow);
-                }
-            } catch (Throwable nested) {
-                e.addSuppressed(nested);
-            }
             throw DbException.convert(e);
         }
         session.registerTableAsUpdated(this);
@@ -352,6 +331,7 @@ public class MDBTable extends StoreTable {
         }
         MDBTx tx = (MDBTx) session.getTransaction();
         if (tx.isReadOnly()) {
+            tx.markAborted();
             String m = "try to lock a table exclusively";
             throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, m);
         }
@@ -501,18 +481,19 @@ public class MDBTable extends StoreTable {
             } else {
                 rebuildIndexBlockMerge(session, index);
             }
-        } catch (DbException e) {
+        } catch (Throwable e) {
+            session.markTransactionAborted();
             getSchema().freeUniqueName(indexName);
             try {
                 index.remove(session);
-            } catch (DbException e2) {
+            } catch (DbException ex) {
                 // this could happen, for example on failure in the storage
                 // but if that is not the case it means
                 // there is something wrong with the database
-                this.trace.error(e2, "could not remove index");
-                throw e2;
+                this.trace.error(ex, "could not remove index");
+                e.addSuppressed(ex);
             }
-            throw e;
+            throw DbException.convert(e);
         }
     }
 

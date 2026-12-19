@@ -51,6 +51,20 @@ public interface Tx {
     int STATUS_COMMITTED = 3;
 
     /**
+     * Whether the tx is aborted or not. Must roll back the tx or the savepoint
+     * if it's aborted, otherwise can't execute any statement except `SHUTDOWN`.
+     *
+     * @return true if the tx aborted.
+     */
+    default boolean isAborted() {
+        return false;
+    }
+
+    default void markAborted() {
+        // NOOP
+    }
+
+    /**
      * Prepare the transaction. Afterward, the transaction can only be
      * committed or completely rolled back.
      */
@@ -60,13 +74,6 @@ public interface Tx {
      * Commit the transaction. Afterward, this transaction is closed.
      */
     void commit();
-
-    /**
-     * Commit the subtransaction for releasing resources.
-     */
-    default void commitToSavepoint(long savepoint) {
-        // NOOP
-    }
 
     /**
      * Roll the transaction back. Afterward, this transaction is closed.

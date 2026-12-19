@@ -186,6 +186,11 @@ public class MDBTxEngine implements TxEngine {
     }
 
     @Override
+    public boolean supportsAbortedTx() {
+        return true;
+    }
+
+    @Override
     public boolean hasMap(String name) {
         return this.mdbStore.hasMap(name);
     }

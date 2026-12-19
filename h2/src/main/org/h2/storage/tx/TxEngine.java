@@ -39,6 +39,10 @@ public interface TxEngine extends AutoCloseable {
      */
     void init(RollbackListener listener);
 
+    default boolean supportsAbortedTx() {
+        return false;
+    }
+
     /**
      * Check whether a given map exists.
      *

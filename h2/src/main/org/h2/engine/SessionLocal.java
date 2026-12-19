@@ -911,7 +911,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public void rollback() {
         beforeCommitOrRollback();
-        rollbackTo(null);
+        rollbackTo(null, true);
         this.idsToRelease = null;
         try {
             if (!this.autoCommit) {
@@ -937,14 +937,30 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * @param savepoint the savepoint to which should be rolled back
      */
     public void rollbackTo(Savepoint savepoint) {
+        rollbackTo(savepoint, false);
+    }
+
+    /**
+     * Partially roll back the current transaction.
+     *
+     * @param savepoint the savepoint to which should be rolled back
+     * @param rollbackTx whether rollback the whole tx or not
+     */
+    public void rollbackTo(Savepoint savepoint, boolean rollbackTx) {
+        assert savepoint == null || !rollbackTx : "Rollback transaction and a savepoint";
+        if (savepoint == null && !rollbackTx) {
+            assert supportsAbortedTransaction() : "Aborted transaction not supported";
+            return;
+        }
+
         int index = savepoint == null ? 0 : savepoint.logIndex;
-        Tx tx = transaction;
+        Tx tx = this.transaction;
         if (tx != null) {
             markUsedTablesAsUpdated();
-            if (savepoint == null) {
+            if (rollbackTx) {
                 fireUpdatedTables(false);
                 tx.rollback();
-                transaction = null;
+                this.transaction = null;
             } else {
                 tx.rollbackToSavepoint(savepoint.transactionSavepoint);
             }
@@ -984,6 +1000,19 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         Savepoint sp = new Savepoint();
         sp.transactionSavepoint = getStatementSavepoint();
         return sp;
+    }
+
+    /**
+     * Try to set a savepoint for the current command.
+     *
+     * @return a savepoint instance, or null if a savepoint not necessary
+     */
+    public SessionLocal.Savepoint trySetSavepoint() {
+        if (supportsAbortedTransaction()) {
+            return null;
+        } else {
+            return setSavepoint();
+        }
     }
 
     public int getId() {
@@ -1789,6 +1818,25 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         return transaction;
     }
 
+    public boolean supportsAbortedTransaction() {
+        Database db = getDatabase();
+        return db.supportsAbortedTx();
+    }
+
+    public boolean isTransactionAborted() {
+        Tx tx = this.transaction;
+        if (tx != null) {
+            return tx.isAborted();
+        } else {
+            return false;
+        }
+    }
+
+    public void markTransactionAborted() {
+        Tx tx = this.transaction;
+        if (tx != null) tx.markAborted();
+    }
+
     private long getStatementSavepoint() {
         if (startStatement == -1) {
             startStatement = getTransaction().setSavepoint();
@@ -1875,31 +1923,13 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * set, and deletes all temporary files held by the result sets.
      */
     public void endStatement() {
-        endStatement(null);
-    }
-
-    public void endStatement(Savepoint savepoint) {
         setCurrentCommand(null);
         Tx tx = this.transaction;
         if (tx != null) {
             tx.markStatementEnd();
-            // In LMDB, it's important that committing savepoint
-            // for releasing transaction resources.
-            commitTo (savepoint);
         }
         this.startStatement = -1;
         this.statementModificationDataId = 0L;
-    }
-
-    public void commitTo(Savepoint savepoint) {
-        if (savepoint != null) {
-            long sp = savepoint.transactionSavepoint;
-            Tx tx = this.transaction;
-            if (sp != -1 && tx != null) {
-                savepoint.transactionSavepoint = -1;
-                tx.commitToSavepoint(sp);
-            }
-        }
     }
 
     /**

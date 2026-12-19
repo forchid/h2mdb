@@ -330,6 +330,12 @@ public class ErrorCode {
      */
     public static final int WRITE_READ_ONLY_TRANSACTION = 25006;
 
+    /**
+     * The error with code <code>25102</code> is thrown when
+     * try to execute some statement in an aborted transaction.
+     */
+    public static final int EXECUTE_IN_ABORTED_TRANSACTION = 25102;
+
     // 28: invalid authorization specification
 
     /**
@@ -2349,6 +2355,9 @@ public class ErrorCode {
         // 22: data exception
         case NULL_VALUE_IN_ARRAY_TARGET: return "2200E";
         case ARRAY_ELEMENT_ERROR_2: return "2202E";
+
+        // 25: invalid transaction
+        case EXECUTE_IN_ABORTED_TRANSACTION: return "25P02";
 
         // 42: syntax error or access rule violation
         case TABLE_OR_VIEW_ALREADY_EXISTS_1: return "42S01";

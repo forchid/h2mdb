@@ -100,6 +100,8 @@ public class MDBTx implements Tx {
 
     final MDBSession mdbSession;
 
+    private volatile boolean aborted;
+
     MDBTx(MDBTxEngine txEngine, int transactionId, long sequenceNum, int status, int timeoutMillis,
           IsolationLevel isolationLevel, RollbackListener listener, MDBSession mdbSession) {
         this.txEngine = txEngine;
@@ -134,6 +136,16 @@ public class MDBTx implements Tx {
     }
 
     @Override
+    public boolean isAborted() {
+        return this.aborted;
+    }
+
+    @Override
+    public void markAborted() {
+        this.aborted = true;
+    }
+
+    @Override
     public void prepare() {
         throw new UnsupportedOperationException();
     }
@@ -160,15 +172,6 @@ public class MDBTx implements Tx {
             }
             // ok.
             close(null);
-        }
-    }
-
-    @Override
-    public void commitToSavepoint(long savepoint) {
-        try {
-            this.mdbSession.commitToSavepoint(savepoint);
-        } catch (LmdbException e) {
-            throw convertLmdbException(e);
         }
     }
 
@@ -211,6 +214,7 @@ public class MDBTx implements Tx {
     public void rollbackToSavepoint(long savepointId) {
         try {
             this.mdbSession.rollbackToSavepoint(savepointId);
+            this.aborted = false;
         } catch (LmdbException e) {
             throw convertLmdbException(e);
         }

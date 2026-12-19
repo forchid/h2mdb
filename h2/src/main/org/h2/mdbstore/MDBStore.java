@@ -444,28 +444,6 @@ public class MDBStore implements AutoCloseable {
     }
 
     /**
-     * Commit to the specified savepoint. Ignore it if the savepointId not
-     * the latest one.
-     *
-     * @param savepointId the savepoint id to commit
-     */
-    public void commitToSavepoint(long savepointId) {
-        checkNotClosed();
-        LocalTxn local = this.localTxn.get();
-        Savepoint curr = local.curr;
-        // Note: commit the latest, because the newer may rollback.
-        if (curr.id == savepointId && curr.txn != local.root) {
-            local.curr = curr.parent;
-            curr.parent = null;
-            try {
-                curr.commit();
-            } finally {
-                curr.close();
-            }
-        }
-    }
-
-    /**
      * Set a new thread-bound savepoint. The ability of read or write decided by its parent's.
      *
      * @return the savepoint id

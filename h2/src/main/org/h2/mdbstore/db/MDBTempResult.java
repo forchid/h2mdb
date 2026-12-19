@@ -184,7 +184,7 @@ public abstract class MDBTempResult implements ResultExternal {
         this.database = database;
         try {
             String fileName = FileUtils.createTempFile("h2tmp", Constants.SUFFIX_TEMP_FILE, true);
-            MDBStore store = MDBStore.open(fileName);
+            MDBStore store = new MDBStore.Builder().fileName(fileName).noSync().mapSize(1L << 36).open();
             boolean failed = true;
             try {
                 this.session = store.openSession(false);
