@@ -196,7 +196,7 @@ class MDBSortedTempResult extends MDBTempResult {
         }
         Builder<ValueRow, Long> builder = new Builder<ValueRow, Long>().keyType(keyType)
                 .valueType(LongDataType.INSTANCE);
-        this.map = super.store.openMap("tmp", builder);
+        this.map = super.session.openMap("tmp", builder);
         if (distinct && resultColumnCount != visibleColumnCount || distinctIndexes != null) {
             int count;
             TypeInfo[] types;
@@ -224,7 +224,7 @@ class MDBSortedTempResult extends MDBTempResult {
             }
             Builder<ValueRow, Value> indexBuilder = new Builder<ValueRow, Value>().keyType(distinctType)
                     .valueType(distinctValueType);
-            this.index = super.store.openMap("idx", indexBuilder);
+            this.index = super.session.openMap("idx", indexBuilder);
         }
     }
 

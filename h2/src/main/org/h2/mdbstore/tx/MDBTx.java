@@ -173,7 +173,7 @@ public class MDBTx implements Tx {
     }
 
     void doCommit() {
-        this.mdbSession.commit();
+        this.mdbSession.commit(true);
     }
 
     @Override
@@ -181,10 +181,15 @@ public class MDBTx implements Tx {
         // Here active, otherwise failed when calling `setStatus()`.
         // And the `STATUS_ROLLED_BACK` not reentrant, so rollback()
         // is called only once.
-        setStatus(STATUS_ROLLED_BACK);
+        try {
+            setStatus(STATUS_ROLLED_BACK);
+        } catch (Throwable ignore) {
+            // This tx was not active, so ignore it.
+            return;
+        }
         Throwable ex = null;
         try {
-            this.mdbSession.rollback();
+            this.mdbSession.rollback(true);
         } catch (Throwable e) {
             ex = e;
             throw e;
@@ -365,16 +370,23 @@ public class MDBTx implements Tx {
         this.transactionMaps.clear();
         setStatus(STATUS_CLOSED);
         this.transactionId = INVALID_TXID;
-        this.mdbSession.close();
     }
 
     /**
      * Changes transaction status to a specified value
      * @param status to be set
-     * @return transaction states as it was before status change and the current
+     * @return transaction states as it was before status change
+     *  and the current, or null if the status is `STATUS_ROLLED_BACK`
+     *  or `STATUS_CLOSED`.
+     *
+     * @throws LmdbException if the status not valid
      */
-    private int[] setStatus(int status) {
-        int[] states = new int[2];
+    private int[] setStatus(int status) throws LmdbException {
+        int[] states = null;
+        if (STATUS_ROLLED_BACK != status && STATUS_CLOSED != status) {
+            states = new int[2];
+        }
+
         while (true) {
             int currentState = stateUpdater.get(this);
             int currentStatus = getStatus(currentState);
@@ -414,8 +426,10 @@ public class MDBTx implements Tx {
             }
             int newState = composeState(status, hasRollback(currentState));
             if (stateUpdater.compareAndSet(this, currentState, newState)) {
-                states[0] = currentState;
-                states[1] = newState;
+                if (states != null) {
+                    states[0] = currentState;
+                    states[1] = newState;
+                }
                 return states;
             }
         }

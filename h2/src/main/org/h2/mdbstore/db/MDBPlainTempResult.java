@@ -74,7 +74,7 @@ class MDBPlainTempResult extends MDBTempResult {
                 database, expressions, null, false));
         Builder<Long, ValueRow> builder = new Builder<Long, ValueRow>().keyType(LongDataType.INSTANCE)
                 .valueType(valueType).singleWriter();
-        this.map = super.store.openMap("tmp", builder);
+        this.map = super.session.openMap("tmp", builder);
     }
 
     @Override

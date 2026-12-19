@@ -214,8 +214,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
 
     abstract Cursor<?> openCursor();
 
-    abstract int getState();
-    abstract void setState(int state);
+    abstract int getStateFlags();
+    abstract void setStateFlags(int stateFlags);
     abstract void rollbackState();
 
     abstract boolean isDeleting();
@@ -225,7 +225,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
     abstract void setLocal(boolean local);
     abstract boolean isLocal();
 
-    abstract void markDirty();
+    abstract void markDirty(long newEntries);
     abstract void cleanDirty();
 
     /**
@@ -245,10 +245,11 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
      */
     public static class DefaultMap<K, V> extends MDBMap<K, V> {
 
-        static final int STATE_NORMAL = 0x00;
+        static final int STATE_NORMAL   = 0x00;
         static final int STATE_DELETING = 0x01;
-        static final int STATE_DELETED = 0x02;
-        static final int STATE_VOLATILE = 0x10;
+        static final int STATE_DELETED  = 0x02;
+        static final int STATE_VOLATILE = 0x04;
+        static final int STATE_DIRTY    = 0x08;
 
         /**
          * The store.
@@ -261,9 +262,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         private final DataType<V> valueType;
 
         // These fields only changed in writer txn.
-        private int state = STATE_NORMAL;
-        private boolean volatileChanged;
-        private final ThreadLocal<Boolean> dirty = ThreadLocal.withInitial(()->false);
+        private volatile int stateFlags = STATE_NORMAL;
+        private volatile boolean volatileChanged;
         // `local` is only set when this map is volatile, not empty and opened
         // in read-only txn, so it can't be shared by other txn.
         private boolean local;
@@ -399,21 +399,61 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
                 return 0;
             }
 
-            long size = 0;
-            try (Cursor<?> cursor = openCursor(this.dbi)) {
-                while (cursor.next()) {
-                    size++;
+            if (isStateMap()) {
+                long size = 0;
+                try (Cursor<?> cursor = openCursor(this.dbi)) {
+                    while (cursor.next()) {
+                        size++;
+                    }
                 }
+                return size;
+            } else {
+                return loadSize();
             }
-            return size;
+        }
+
+        boolean isStateMap() {
+            return this.store.isStateMap(this.name);
+        }
+
+        void saveStateFlags(MDBMap<K,V> map, int stateFlags) {
+            if (isStateMap()) {
+                return;
+            }
+
+            long oldState = this.store.loadState(this);
+            long newState = (oldState & (~0xffL)) | (stateFlags & 0xffL);
+            this.store.saveState(map, newState);
+        }
+
+        long loadSize() {
+            return this.store.loadState(this) >>> 8;
+        }
+
+        void incrSize(long delta) {
+            if (isStateMap()) {
+                return;
+            }
+
+            long oldState = this.store.loadState(this);
+            long size = 0L;
+            if (delta != Long.MIN_VALUE) {
+                size = (oldState >>> 8) + delta;
+            }
+            if (size > 0xffffffffffffffL || size < 0L) {
+                throw new SizeExceededException(this.name, size);
+            }
+            long newState = (size << 8) | (oldState & 0xffL);
+            this.store.saveState(this, newState);
         }
 
         /**
-         * Get the size of the raw map. This includes uncommitted entries, and
-         * transiently removed entries, so it is the maximum number of entries.
+         * Get the size of the raw map. This includes uncommitted entries,
+         * so it is the maximum number of entries.
          *
          * @return the maximum size
          */
+        @Override
         public long sizeAsLongMax() {
             return sizeAsLong();
         }
@@ -652,29 +692,30 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         @Override
-        void markDirty() {
-            boolean dirty = this.dirty.get();
+        void markDirty(long newEntries) {
+            boolean dirty = isDirty();
+            incrSize(newEntries);
             this.store.markDirty(this, !dirty);
-            if (!dirty) this.dirty.set(true);
+            if (!dirty) setDirty();
         }
 
         @Override
         void cleanDirty() {
-            this.dirty.set(false);
+            setStateBit(STATE_DIRTY, false);
         }
 
         @Override
         public V put(K key, V value) {
             V old = get(key);
-            doPut(key, value, this.dbi);
+            doPut(key, value, old != null, this.dbi);
             return old;
         }
 
-        private <B> void doPut(K key, V value, Dbi<B> dbi) {
+        private <B> void doPut(K key, V value, boolean existing, Dbi<B> dbi) {
             B k = writeKey(key, dbi);
             B v = writeValue(value, dbi);
             dbi.put(currentTxn(dbi), k, v);
-            markDirty();
+            markDirty(existing ? 0: 1);
         }
 
         /**
@@ -695,15 +736,15 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         private <B> void doAppend(K key, V value, Dbi<B> dbi) {
             B k = writeKey(key, dbi);
             B v = writeValue(value, dbi);
-            dbi.put(currentTxn(dbi), k, v, PutFlags.MDB_APPEND);
-            markDirty();
+            boolean isNew = dbi.put(currentTxn(dbi), k, v, PutFlags.MDB_APPEND);
+            markDirty(isNew? 1: 0);
         }
 
         @Override
         public V putIfAbsent(K key, V value) {
             V old = get(key);
             if (old == null) {
-                doPut(key, value, this.dbi);
+                doPut(key, value, false, this.dbi);
                 return null;
             } else {
                 return old;
@@ -730,8 +771,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             B v = dbi.get(tx, k);
             if (v != null) {
                 V val = readValue(v);
-                dbi.delete(tx, k);
-                markDirty();
+                boolean isDel = dbi.delete(tx, k);
+                markDirty(isDel ? -1: 0);
                 return val;
             } else {
                 return null;
@@ -758,7 +799,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             B v = dbi.get(tx, k);
             if (v != null && this.valueType.compare(readValue(v), (V)value) == 0) {
                 boolean ok = dbi.delete(tx, k);
-                markDirty();
+                markDirty(ok? -1: 0);
                 return ok;
             } else {
                 return false;
@@ -777,7 +818,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             B v = dbi.get(tx, k);
             if (v != null && this.valueType.compare(readValue(v), oldValue) == 0) {
                 boolean ok = dbi.put(tx, k, writeValue(newValue, dbi));
-                markDirty();
+                markDirty(0);
                 return ok;
             } else {
                 return false;
@@ -797,7 +838,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             if (old != null) {
                 V val = readValue(old);
                 dbi.put(tx, k, writeValue(value, dbi));
-                markDirty();
+                markDirty(0);
                 return val;
             } else {
                 return null;
@@ -936,10 +977,10 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         private <B> void doDrop(boolean del, Dbi<B> dbi) {
             dbi.drop(currentTxn(dbi));
             if (del) setDeleting();
-            markDirty();
+            markDirty(Long.MIN_VALUE);
         }
 
-        int calcNewState(int oldState, int stateBit, boolean isSet) {
+        static int calcNewState(int oldState, int stateBit, boolean isSet) {
             int newState;
             if (isSet) newState = oldState | stateBit;
             else newState = oldState & (~stateBit);
@@ -947,7 +988,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         void setStateBit(int stateBit, boolean isSet) {
-            this.state = calcNewState(this.state, stateBit, isSet);
+            this.stateFlags = calcNewState(this.stateFlags, stateBit, isSet);
         }
 
         /**
@@ -958,12 +999,12 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
          */
         @Override
         public void setVolatile(boolean isVolatile) {
-            int oldState = this.state;
-            if (isVolatile != isVolatile(oldState)) {
-                int newState = calcNewState(oldState, STATE_VOLATILE, isVolatile);
-                this.store.saveState(this, newState);
-                markDirty();
-                this.state = newState;
+            int oldFlags = this.stateFlags;
+            if (isVolatile != isVolatile(oldFlags)) {
+                int newFlags = calcNewState(oldFlags, STATE_VOLATILE, isVolatile);
+                saveStateFlags(this, newFlags);
+                markDirty(0);
+                this.stateFlags = newFlags;
                 this.volatileChanged = true;
             }
         }
@@ -977,7 +1018,11 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
          */
         @Override
         public boolean isVolatile() {
-            return isVolatile(this.state);
+            return isVolatile(this.stateFlags);
+        }
+
+        void flipVolatile() {
+            setStateBit(STATE_VOLATILE, !isVolatile());
         }
 
         boolean isVolatileChanged() {
@@ -987,31 +1032,37 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         @Override
         void rollbackState() {
             if (isDeleting()) {
-                setStateBit(STATE_DELETING, false);
+                cleanDeleting();
             }
             if (isVolatileChanged()) {
-                setStateBit(STATE_VOLATILE, !isVolatile());
+                flipVolatile();
                 this.volatileChanged = false;
+            }
+            if (isDirty()) {
+                cleanDirty();
             }
         }
 
-        static boolean isVolatile(int state) {
+        static boolean isVolatile(long state) {
             return (state & STATE_VOLATILE) != 0;
         }
 
         @Override
         boolean isDeleting() {
-            return (this.state & STATE_DELETING) != 0;
+            return (this.stateFlags & STATE_DELETING) != 0;
         }
 
         void setDeleting() {
             setStateBit(STATE_DELETING, true);
-            markDirty();
+        }
+
+        void cleanDeleting() {
+            setStateBit(STATE_DELETING, false);
         }
 
         @Override
         boolean isDeleted() {
-            return (this.state & STATE_DELETED) != 0;
+            return (this.stateFlags & STATE_DELETED) != 0;
         }
 
         @Override
@@ -1019,18 +1070,26 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             setStateBit(STATE_DELETED, true);
         }
 
+        boolean isDirty() {
+            return (this.stateFlags & STATE_DIRTY) != 0;
+        }
+
+        void setDirty() {
+            setStateBit(STATE_DIRTY, true);
+        }
+
         @Override
-        int getState() {
-            return this.state;
+        int getStateFlags() {
+            return this.stateFlags;
         }
 
         /**
          * Only used in {@link MDBStore#openMap(String, MapBuilder)}.
-         * @param state the new state
+         * @param stateFlags the new state flags
          */
         @Override
-        void setState(int state) {
-            this.state = state;
+        void setStateFlags(int stateFlags) {
+            this.stateFlags = stateFlags;
         }
 
         @Override
@@ -1224,6 +1283,21 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
             }
             throw new IllegalArgumentException("Incompatible map type");
         }
+    }
+
+    public static class SizeExceededException extends LmdbException {
+
+        private final long size;
+
+        SizeExceededException(String name, long size) {
+            super("MDBMap "+ name +" size "+ size);
+            this.size = size;
+        }
+
+        public long getSize() {
+            return this.size;
+        }
+
     }
 
     @SuppressWarnings({"rawtypes","unchecked"})
@@ -1577,13 +1651,13 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         @Override
-        int getState() {
-            return this.base.getState();
+        int getStateFlags() {
+            return this.base.getStateFlags();
         }
 
         @Override
-        void setState(int state) {
-            this.base.setState(state);
+        void setStateFlags(int stateFlags) {
+            this.base.setStateFlags(stateFlags);
         }
 
         @Override
@@ -1617,8 +1691,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         @Override
-        void markDirty() {
-            this.base.markDirty();
+        void markDirty(long newEntries) {
+            this.base.markDirty(newEntries);
         }
 
         @Override

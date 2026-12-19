@@ -161,9 +161,13 @@ public class MDBStoreEngine implements StoreEngine {
     @Override
     public void closeImmediately() {
         try {
-            if (this.txEngine != null) this.txEngine.closeImmediately();
+            if (this.txEngine != null) {
+                this.txEngine.closeImmediately();
+            }
         } finally {
-            if (this.mdbStore != null) this.mdbStore.closeImmediately();
+            if (this.mdbStore != null) {
+                this.mdbStore.closeImmediately();
+            }
         }
     }
 

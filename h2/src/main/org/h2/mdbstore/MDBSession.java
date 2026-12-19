@@ -169,7 +169,17 @@ public class MDBSession implements AutoCloseable {
      * Commit the session transaction, ignore if no active one.
      */
     public void commit() {
-        execute(this.store::commit, true);
+        commit(false);
+    }
+
+    /**
+     * Commit the session transaction, ignore if no active one.
+     *
+     * @param close true if close this session after commit.
+     */
+    public void commit(boolean close) {
+        boolean xlock = !this.isReadOnly();
+        execute(this.store::commit, true, xlock, close);
     }
 
     public void commitToSavepoint(long savepointId) {
@@ -180,7 +190,17 @@ public class MDBSession implements AutoCloseable {
      * Rollback the session transaction, ignore if no active one.
      */
     public void rollback() {
-        execute(this.store::rollback, true);
+        rollback(false);
+    }
+
+    /**
+     * Rollback the session transaction, ignore if no active one.
+     *
+     * @param close true if close this session after rollback.
+     */
+    public void rollback(boolean close) {
+        boolean xlock = !this.readOnly;
+        execute(this.store::rollback, true, xlock, close);
     }
 
     /**
@@ -272,7 +292,7 @@ public class MDBSession implements AutoCloseable {
                 failed = false;
                 f.join();
                 if (res.shouldRel) {
-                    tryReleaseResources();
+                    tryReleaseResources(xlock);
                 }
                 return res.result;
             } catch (CompletionException e) {
@@ -285,7 +305,7 @@ public class MDBSession implements AutoCloseable {
                 }
             } finally {
                 if (isNew && failed) {
-                    tryReleaseResources();
+                    tryReleaseResources(xlock);
                 }
             }
         } finally {
@@ -293,17 +313,15 @@ public class MDBSession implements AutoCloseable {
         }
     }
 
-    void execute(Runnable r) {
-        execute(r, false);
+    private void execute(Runnable r) {
+        boolean xlock = !this.readOnly;
+        execute(r, false, xlock, false);
     }
 
-    private void execute(Runnable r, boolean isTxOp) {
-        execute(r, isTxOp, !this.readOnly);
-    }
-
-    private void execute(Runnable r, boolean isTxOp, boolean xlock) {
+    private void execute(Runnable r, boolean isTxOp, boolean xlock, boolean close) {
         if (isWriterSelf()) {
             r.run();
+            if (close) close();
             return;
         }
 
@@ -311,6 +329,7 @@ public class MDBSession implements AutoCloseable {
         this.lock.lock();
         try {
             if (isTxOp && !hasActiveTx()) {
+                if (close) close();
                 return;
             }
 
@@ -334,9 +353,8 @@ public class MDBSession implements AutoCloseable {
                         this.executor);
                 failed = false;
                 boolean shouldRel = f.join();
-                if (shouldRel) {
-                    tryReleaseResources();
-                }
+                if (close) close();
+                if (shouldRel) tryReleaseResources(xlock);
             } catch (CompletionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof RuntimeException) {
@@ -347,7 +365,7 @@ public class MDBSession implements AutoCloseable {
                 }
             } finally {
                 if (isNew && failed) {
-                    tryReleaseResources();
+                    tryReleaseResources(xlock);
                 }
             }
         } finally {
@@ -367,8 +385,8 @@ public class MDBSession implements AutoCloseable {
         return isNew;
     }
 
-    private void tryReleaseResources() {
-        if (!this.readOnly) {
+    private void tryReleaseResources(boolean xlock) {
+        if (xlock) {
             this.store.writeSem.release(this);
         }
     }
@@ -797,13 +815,13 @@ public class MDBSession implements AutoCloseable {
         }
 
         @Override
-        int getState() {
-            return this.session.execute(this.map::getState);
+        int getStateFlags() {
+            return this.session.execute(this.map::getStateFlags);
         }
 
         @Override
-        void setState(int state) {
-            this.session.execute(() -> this.map.setState(state));
+        void setStateFlags(int stateFlags) {
+            this.session.execute(() -> this.map.setStateFlags(stateFlags));
         }
 
         @Override
@@ -837,8 +855,8 @@ public class MDBSession implements AutoCloseable {
         }
 
         @Override
-        void markDirty() {
-            this.session.execute(this.map::markDirty);
+        void markDirty(long newEntries) {
+            this.session.execute(() -> this.map.markDirty(newEntries));
         }
 
         @Override

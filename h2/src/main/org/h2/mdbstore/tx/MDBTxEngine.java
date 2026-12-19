@@ -241,6 +241,7 @@ public class MDBTxEngine implements TxEngine {
      @Override
      public MDBTx begin(RollbackListener listener, int timeoutMillis, int ownerId,
                         IsolationLevel isolationLevel, boolean readOnly) {
+         checkReady();
          int transactionId;
          long sequenceNo;
          boolean success;
@@ -275,6 +276,13 @@ public class MDBTxEngine implements TxEngine {
          }
     }
 
+    private void checkReady() {
+         boolean ready = stateUpdater.compareAndSet(this, READY, READY);
+         if (!ready && stateUpdater.get(this) > READY) {
+             throw DbException.get(ErrorCode.DATABASE_IS_CLOSED);
+         }
+    }
+
     /**
      * Checks if transaction is completely closed - status set to CLOSED,
      * corresponding bit in open and committing bit sets cleared, transaction slot emptied.
@@ -286,8 +294,17 @@ public class MDBTxEngine implements TxEngine {
         return transactionId == MDBTx.INVALID_TXID || !openTxsUpdater.get(this).get(transactionId);
     }
 
+    private void rollbackTxs() {
+        for (MDBTx tx: this.txs) {
+            if (tx != null) {
+                tx.rollback();
+            }
+        }
+    }
+
     public void closeImmediately() {
         stateUpdater.set(this, CLOSED);
+        rollbackTxs();
     }
 
     /**
@@ -295,10 +312,9 @@ public class MDBTxEngine implements TxEngine {
      */
     @Override
     public void close() {
-        int storeState;
-        while ((storeState = stateUpdater.get(this)) <= READY) {
-            if (stateUpdater.compareAndSet(this, storeState, CLOSING)) {
-                this.mdbStore.commit();
+        int state;
+        while ((state = stateUpdater.get(this)) <= READY) {
+            if (stateUpdater.compareAndSet(this, state, CLOSING)) {
                 stateUpdater.set(this, CLOSED);
             }
         }

@@ -73,7 +73,8 @@ public class MDBStore implements AutoCloseable {
     private FileLock fileLock;
     private final Env<?> env;
     private final Class<?> bufferClass;
-    private final MDBMap<String, Integer> mapStates;
+    // stateMap: map name -> 56 bits map size + 8 bits state flags
+    private final MDBMap<String, Long> mapStates;
 
     // Txn states.
     final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
@@ -217,10 +218,10 @@ public class MDBStore implements AutoCloseable {
         }
     }
 
-    private MDBMap<String, Integer> openMapStates() {
-        MDBMap.Builder<String, Integer> builder = new MDBMap.Builder<String, Integer>()
+    private MDBMap<String, Long> openMapStates() {
+        MDBMap.Builder<String, Long> builder = new MDBMap.Builder<String, Long>()
                 .keyType(StringDataType.INSTANCE)
-                .valueType(IntegerDataType.INSTANCE);
+                .valueType(LongDataType.INSTANCE);
         return openMap(MAP_STATE_NAME, builder, true);
     }
 
@@ -555,6 +556,7 @@ public class MDBStore implements AutoCloseable {
         boolean readOnly = tx.isReadOnly();
         try {
             tx.close();
+            boolean isWriter = this.writeSem.isWriter();
             while (mapIterator != null && mapIterator.hasNext()) {
                 Map.Entry<String, MDBMap<?, ?>> item = mapIterator.next();
                 String name = item.getKey();
@@ -562,13 +564,17 @@ public class MDBStore implements AutoCloseable {
                 if (map.isDeleting()) {
                     // Remove it, because its types may be different when next opening.
                     // Here only the read-write txn reached.
-                    this.sharedMaps.remove(name);
-                    map.setDeleted();
+                    if (isWriter) {
+                        this.sharedMaps.remove(name);
+                        map.setDeleted();
+                    }
                 } else if (!map.isLocal()) {
                     // An opening map(include volatile new map) into shared.
                     this.sharedMaps.put(name, map);
                 }
-                map.cleanDirty();
+                if (isWriter) {
+                    map.cleanDirty();
+                }
                 mapIterator.remove();
             }
         } finally {
@@ -594,10 +600,13 @@ public class MDBStore implements AutoCloseable {
                 if (!local.maps.isEmpty()) {
                     Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator;
                     mapIterator = local.maps.entrySet().iterator();
+                    boolean isWriter = this.writeSem.isWriter();
                     while (mapIterator.hasNext()) {
                         Map.Entry<String, MDBMap<?, ?>> item = mapIterator.next();
                         MDBMap<?, ?> map = item.getValue();
-                        map.rollbackState();
+                        if (isWriter) {
+                            map.rollbackState();
+                        }
                         mapIterator.remove();
                     }
                 }
@@ -711,7 +720,7 @@ public class MDBStore implements AutoCloseable {
     private <M extends MDBMap<K, V>, K, V> M openMap(String name, MDBMap.MapBuilder<M, K, V> builder,
                                                      boolean internal) {
         Objects.requireNonNull(name, "map name is null");
-        if (!internal && (MAP_STATE_NAME.equals(name))) {
+        if (!internal && isStateMap(name)) {
             throw new IllegalArgumentException("map name not allowed: "+ name);
         }
 
@@ -796,12 +805,12 @@ public class MDBStore implements AutoCloseable {
                 local.openSem = sem;
             }
             if (!isShared && !internal) {
-                Integer state = this.mapStates.get(name);
+                Long state = this.mapStates.get(name);
                 if (state == null) {
                     // A new or deleted map.
-                    this.mapStates.put(name, map.getState());
+                    this.mapStates.put(name, 0L);
                 } else {
-                    map.setState(state);
+                    map.setStateFlags((int)(state & 0xff));
                     if (map.isVolatile()) {
                         if (readOnly) {
                             if (!map.isEmpty()) map.setLocal(true);
@@ -856,8 +865,30 @@ public class MDBStore implements AutoCloseable {
         return openSession(null, isReadOnly(), 0);
     }
 
-    <K, V> void saveState(MDBMap<K,V> map, int newState) {
-        this.mapStates.put(map.getName(), newState);
+    <K, V> void saveState(MDBMap<K,V> map, long newState) {
+        String mapName = map.getName();
+        if (isStateMap(mapName)) {
+            throw new IllegalArgumentException("MDBStore state map");
+        }
+        this.mapStates.put(mapName, newState);
+    }
+
+    <K, V> long loadState(MDBMap<K,V> map) {
+        String mapName = map.getName();
+        if (isStateMap(mapName)) {
+            throw new IllegalArgumentException("MDBStore state map");
+        }
+
+        Long mapState = this.mapStates.get(mapName);
+        if (mapState == null) {
+            return 0L;
+        } else {
+            return mapState;
+        }
+    }
+
+    boolean isStateMap(String name) {
+        return MAP_STATE_NAME.equals(name);
     }
 
     <K, V> void markDirty(MDBMap<K,V> map, boolean cacheMap) {

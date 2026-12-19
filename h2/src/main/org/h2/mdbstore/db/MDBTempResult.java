@@ -8,6 +8,7 @@ package org.h2.mdbstore.db;
 import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.expression.Expression;
+import org.h2.mdbstore.MDBSession;
 import org.h2.mdbstore.MDBStore;
 import org.h2.message.DbException;
 import org.h2.result.ResultExternal;
@@ -40,18 +41,22 @@ public abstract class MDBTempResult implements ResultExternal {
          */
         private final MDBStore store;
 
+        private final MDBSession session;
+
         /**
          * File name.
          */
         private final String fileName;
 
-        CloseImpl(MDBStore store, String fileName) {
+        CloseImpl(MDBStore store, MDBSession session, String fileName) {
             this.store = store;
+            this.session = session;
             this.fileName = fileName;
         }
 
         @Override
-        public void close() throws Exception {
+        public void close() {
+            this.session.rollback(true);
             this.store.closeImmediately();
             FileUtils.tryDelete(fileName);
         }
@@ -89,9 +94,9 @@ public abstract class MDBTempResult implements ResultExternal {
     private final Database database;
 
     /**
-     * MDBStore.
+     * MDBSession.
      */
-    final MDBStore store;
+    final MDBSession session;
 
     /**
      * Column expressions.
@@ -154,7 +159,7 @@ public abstract class MDBTempResult implements ResultExternal {
     MDBTempResult(MDBTempResult parent) {
         this.parent = parent;
         this.database = parent.database;
-        this.store = parent.store;
+        this.session = parent.session;
         this.expressions = parent.expressions;
         this.visibleColumnCount = parent.visibleColumnCount;
         this.resultColumnCount = parent.resultColumnCount;
@@ -179,13 +184,22 @@ public abstract class MDBTempResult implements ResultExternal {
         this.database = database;
         try {
             String fileName = FileUtils.createTempFile("h2tmp", Constants.SUFFIX_TEMP_FILE, true);
-            this.store = MDBStore.open(fileName);
-            this.expressions = expressions;
-            this.visibleColumnCount = visibleColumnCount;
-            this.resultColumnCount = resultColumnCount;
-            this.tempFileDeleter = database.getTempFileDeleter();
-            this.closeable = new CloseImpl(store, fileName);
-            this.fileRef = this.tempFileDeleter.addFile(this.closeable, this);
+            MDBStore store = MDBStore.open(fileName);
+            boolean failed = true;
+            try {
+                this.session = store.openSession(false);
+                this.expressions = expressions;
+                this.visibleColumnCount = visibleColumnCount;
+                this.resultColumnCount = resultColumnCount;
+                this.tempFileDeleter = database.getTempFileDeleter();
+                this.closeable = new CloseImpl(store, this.session, fileName);
+                this.fileRef = this.tempFileDeleter.addFile(this.closeable, this);
+                failed = false;
+            } finally {
+                if (failed) {
+                    store.closeImmediately();
+                }
+            }
         } catch (IOException e) {
             throw DbException.convert(e);
         }
