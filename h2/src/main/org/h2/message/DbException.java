@@ -527,6 +527,7 @@ public class DbException extends RuntimeException {
         switch (errorCode){
         case INVALID_TRANSACTION_STATE:
         case WRITE_READ_ONLY_TRANSACTION:
+        case EXECUTE_IN_ABORTED_TRANSACTION:
         case GENERAL_ERROR_1:
         case UNKNOWN_DATA_TYPE_1:
         case PROGRAM_LIMIT_EXCEEDED:
