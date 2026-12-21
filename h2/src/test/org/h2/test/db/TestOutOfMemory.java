@@ -38,7 +38,9 @@ public class TestOutOfMemory extends TestDb {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.ci = true;
+        test.testFromMain();
     }
 
     @Override
@@ -167,8 +169,7 @@ public class TestOutOfMemory extends TestDb {
         ProcessBuilder processBuilder = buildChild(
                 DB_NAME + ";MAX_OPERATION_MEMORY=1000000",
                 MyChild.class,
-                "-XX:+UseParallelGC",
-//                "-XX:+UseG1GC",
+                "-XX:+UseG1GC",
                 "-Xmx128m");
 //*
         processBuilder.start().waitFor();
