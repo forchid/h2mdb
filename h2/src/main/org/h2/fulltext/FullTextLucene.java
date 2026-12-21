@@ -345,20 +345,20 @@ public class FullTextLucene extends FullText {
      * @throws SQLException on failure
      */
     protected static String getIndexPath(Connection conn) throws SQLException {
-        Statement stat = conn.createStatement();
-        ResultSet rs = stat.executeQuery("CALL DATABASE_PATH()");
-        rs.next();
-        String path = rs.getString(1);
-        if (path == null) {
-            return IN_MEMORY_PREFIX + conn.getCatalog();
+        try (Statement stat = conn.createStatement();
+             ResultSet rs = stat.executeQuery("CALL DATABASE_PATH()")) {
+            rs.next();
+            String path = rs.getString(1);
+            if (path == null) {
+                return IN_MEMORY_PREFIX + conn.getCatalog();
+            }
+            int index = path.lastIndexOf(':');
+            // position 1 means a windows drive letter is used, ignore that
+            if (index > 1) {
+                path = path.substring(index + 1);
+            }
+            return path;
         }
-        int index = path.lastIndexOf(':');
-        // position 1 means a windows drive letter is used, ignore that
-        if (index > 1) {
-            path = path.substring(index + 1);
-        }
-        rs.close();
-        return path;
     }
 
     /**
@@ -438,9 +438,11 @@ public class FullTextLucene extends FullText {
             return result;
         }
         try {
+            JdbcConnection c = (JdbcConnection) conn;
+            SessionLocal session = (SessionLocal) c.getSession();
             IndexAccess access = getIndexAccess(conn);
             // take a reference as the searcher may change
-            IndexSearcher searcher = access.getSearcher();
+            IndexSearcher searcher = access.getSearcher(session.isSingleWriter(), conn.isReadOnly());
             try {
                 // reuse the same analyzer; it's thread-safe;
                 // also allows subclasses to control the analyzer used.
@@ -463,17 +465,16 @@ public class FullTextLucene extends FullText {
                     // in this context it's safe to cast
                     limit = (int) totalHits;
                 }
+                IndexReader indexReader = searcher.getIndexReader();
                 for (int i = 0, len = docs.scoreDocs.length; i < limit
                         && i + offset < totalHits
                         && i + offset < len; i++) {
                     ScoreDoc sd = docs.scoreDocs[i + offset];
-                    Document doc = searcher.getIndexReader().storedFields().document(sd.doc);
+                    Document doc = indexReader.storedFields().document(sd.doc);
                     float score = sd.score;
                     String q = doc.get(LUCENE_FIELD_QUERY);
                     if (data) {
                         int idx = q.indexOf(" WHERE ");
-                        JdbcConnection c = (JdbcConnection) conn;
-                        SessionLocal session = (SessionLocal) c.getSession();
                         Parser p = new Parser(session);
                         String tab = q.substring(0, idx);
                         ExpressionColumn expr = (ExpressionColumn) p
@@ -698,10 +699,7 @@ public class FullTextLucene extends FullText {
                     TextField.TYPE_STORED : TextField.TYPE_NOT_STORED;
             doc.add(new Field(LUCENE_FIELD_DATA, builder.toString(), dataFieldType));
             try {
-                indexAccess.writer.addDocument(doc);
-                if (commitIndex) {
-                    commitIndex();
-                }
+                indexAccess.addDocument(doc, commitIndex);
             } catch (IOException e) {
                 throw convertException(e);
             }
@@ -718,10 +716,7 @@ public class FullTextLucene extends FullText {
             String query = getQuery(row);
             try {
                 Term term = new Term(LUCENE_FIELD_QUERY, query);
-                indexAccess.writer.deleteDocuments(term);
-                if (commitIndex) {
-                    commitIndex();
-                }
+                indexAccess.deleteDocuments(term, commitIndex);
             } catch (IOException e) {
                 throw convertException(e);
             }
@@ -761,6 +756,7 @@ public class FullTextLucene extends FullText {
         private IndexWriter writer;
         private final String path;
 
+        private DirectoryReader reader;
         /**
          * The index searcher.
          */
@@ -773,7 +769,7 @@ public class FullTextLucene extends FullText {
         }
 
         static IndexAccess open(String path) throws IOException {
-            IndexWriter writer = openIndex(path);
+            IndexWriter writer = openIndex(path, null);
             boolean failed = true;
             try {
                 IndexAccess access = new IndexAccess(writer, path);
@@ -786,9 +782,12 @@ public class FullTextLucene extends FullText {
             }
         }
 
-        private static IndexWriter openIndex(String path) throws IOException {
-            Directory indexDir = path.startsWith(IN_MEMORY_PREFIX) ?
-                    new ByteBuffersDirectory() : FSDirectory.open(Paths.get(path));
+        private static IndexWriter openIndex(String path, Directory directory) throws IOException {
+            Directory indexDir = directory;
+            if (indexDir == null) {
+                indexDir = path.startsWith(IN_MEMORY_PREFIX) ?
+                        new ByteBuffersDirectory() : FSDirectory.open(Paths.get(path));
+            }
             Analyzer analyzer = new StandardAnalyzer();
             IndexWriterConfig conf = new IndexWriterConfig(analyzer);
             conf.setOpenMode(IndexWriterConfig.OpenMode.CREATE_OR_APPEND);
@@ -796,30 +795,46 @@ public class FullTextLucene extends FullText {
             return new IndexWriter(indexDir, conf);
         }
 
+        private void initializeSearcher() throws IOException {
+            this.reader = DirectoryReader.open(this.writer);
+            this.searcher = new IndexSearcher(this.reader);
+        }
+
         private void reopen() throws IOException {
             if (this.writer.isOpen()) {
                 this.writer.close();
             }
-            this.writer = openIndex(this.path);
+            this.writer = openIndex(this.path, this.writer.getDirectory());
             initializeSearcher();
         }
 
         /**
          * Start using the searcher.
          *
+         * @param singleWriter true if the session supports single writer, otherwise false
+         * @param readOnly the readOnly state of the current connection
+         *
          * @return the searcher
          * @throws IOException on failure
          */
-        synchronized IndexSearcher getSearcher() throws IOException {
-            if (!searcher.getIndexReader().tryIncRef()) {
+        synchronized IndexSearcher getSearcher(boolean singleWriter, boolean readOnly) throws IOException {
+            if (!this.searcher.getIndexReader().tryIncRef()) {
                 initializeSearcher();
             }
-            return searcher;
-        }
 
-        private void initializeSearcher() throws IOException {
-            IndexReader reader = DirectoryReader.open(writer);
-            searcher = new IndexSearcher(reader);
+            if (singleWriter && !readOnly) {
+                // Read uncommitted in the readWrite transaction.
+                IndexReader reader = DirectoryReader.openIfChanged(this.reader, this.writer);
+                if (reader == null) {
+                    return this.searcher;
+                } else {
+                    return new IndexSearcher(reader);
+                }
+            } else {
+                // Read committed currently.
+                // TODO optimizing for repeatable-read.
+                return this.searcher;
+            }
         }
 
         /**
@@ -832,6 +847,20 @@ public class FullTextLucene extends FullText {
             searcher.getIndexReader().decRef();
         }
 
+        public synchronized void addDocument(Document doc, boolean commitIndex) throws IOException {
+            this.writer.addDocument(doc);
+            if (commitIndex) {
+                commit();
+            }
+        }
+
+        public synchronized void deleteDocuments(Term term, boolean commitIndex) throws IOException {
+            this.writer.deleteDocuments(term);
+            if (commitIndex) {
+                commit();
+            }
+        }
+
         /**
          * Commit the changes.
          * @throws IOException on failure
@@ -839,7 +868,7 @@ public class FullTextLucene extends FullText {
         public synchronized void commit() throws IOException {
             writer.commit();
             returnSearcher(searcher);
-            searcher = new IndexSearcher(DirectoryReader.open(writer));
+            initializeSearcher();
         }
 
         /**
@@ -848,6 +877,7 @@ public class FullTextLucene extends FullText {
          */
         public synchronized void rollback() throws IOException {
             if (this.writer.isOpen()) {
+                returnSearcher(this.searcher);
                 this.writer.rollback();
                 reopen();
             }
@@ -858,8 +888,12 @@ public class FullTextLucene extends FullText {
          * @throws IOException on failure
          */
         public synchronized void close() throws IOException {
-            searcher = null;
-            writer.close();
+            if (this.searcher != null) {
+                returnSearcher(this.searcher);
+                this.searcher = null;
+            }
+            this.writer.close();
         }
+
     }
 }

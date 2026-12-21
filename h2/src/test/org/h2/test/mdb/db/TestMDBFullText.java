@@ -40,6 +40,7 @@ public class TestMDBFullText extends TestDbBase {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.traceTest = true;
+        test.config.memory = true;
         test.testFromMain();
     }
 
@@ -216,30 +217,48 @@ public class TestMDBFullText extends TestDbBase {
             stat.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, NAME VARCHAR)");
             stat.execute("INSERT INTO TEST VALUES(1, 'Hello World')");
             stat.execute("CALL " + prefix + "_CREATE_INDEX('PUBLIC', 'TEST', NULL)");
-            ResultSet rs = stat.executeQuery("SELECT * FROM " +
-                    prefix + "_SEARCH('Hello', 0, 0)");
+            ResultSet rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Hello', 0, 0)");
             assertTrue(rs.next());
+            rs.close();
             stat.execute("UPDATE TEST SET NAME=NULL WHERE ID=1");
             stat.execute("UPDATE TEST SET NAME='Hello World' WHERE ID=1");
             conn.setAutoCommit(false);
             stat.execute("insert into test values(2, 'Hello Moon!')");
+            rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Moon', 0, 0)");
+            assertTrue(rs.next());
+            assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=2", rs.getString("query"));
+            rs.close();
             conn.rollback();
+            conn.setReadOnly(true);
+            rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Moon', 0, 0)");
+            assertFalse(rs.next());
+            rs.close();
+            rs = stat.executeQuery("SELECT name FROM TEST WHERE ID=1");
+            assertTrue(rs.next());
+            assertEquals("Hello World", rs.getString("name"));
+            rs.close();
+            rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Hello', 0, 0)");
+            assertTrue(rs.next());
+            rs.close();
             if (!config.memory) {
                 conn.close();
             }
             conn = getConnection("fullTextTransaction", connList);
             stat = conn.createStatement();
-            rs = stat.executeQuery("SELECT * FROM " +
-                    prefix + "_SEARCH('Hello', 0, 0)");
+            rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Hello', 0, 0)");
             assertTrue(rs.next());
+            rs.close();
 
             rs = stat.executeQuery("SELECT * FROM test where id=1");
             assertTrue(rs.next());
+            rs.close();
             rs = stat.executeQuery("SELECT * FROM test where id=2");
             assertFalse(rs.next());
-            rs = stat.executeQuery("SELECT * FROM " +
-                    prefix + "_SEARCH('Moon', 0, 0)");
+            rs.close();
+            rs = stat.executeQuery("SELECT * FROM " + prefix + "_SEARCH('Moon', 0, 0)");
             assertFalse(rs.next());
+            rs.close();
+
             FullText.dropAll(conn);
         } catch (Exception e) {
             e.printStackTrace(System.out);

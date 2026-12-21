@@ -46,7 +46,10 @@ public class TestFullText extends TestDb {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.traceTest = true;
+        test.config.memory = true;
+        test.testFromMain();
     }
 
     @Override
