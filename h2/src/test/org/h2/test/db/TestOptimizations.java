@@ -35,7 +35,9 @@ public class TestOptimizations extends TestDb {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.memory = true;
+        test.testFromMain();
     }
 
     @Override
@@ -227,39 +229,42 @@ public class TestOptimizations extends TestDb {
         if (config.lazy) {
             return;
         }
-        final Connection conn = getConnection("optimizations");
-        Statement stat = conn.createStatement();
-        stat.execute("create table test(id int primary key, data clob)");
-        stat.execute("insert into test values(0, space(10000))");
-        stat.execute("insert into test values(1, space(10001))");
-        Task[] tasks = new Task[2];
-        for (int i = 0; i < tasks.length; i++) {
-            tasks[i] = new Task() {
-                @Override
-                public void call() throws Exception {
-                    PreparedStatement prep = conn.prepareStatement(
-                            "select * from test where id = ?");
-                    while (!stop) {
-                        int x = (int) (Math.random() * 2);
-                        prep.setInt(1, x);
-                        ResultSet rs = prep.executeQuery();
-                        rs.next();
-                        String data = rs.getString(2);
-                        if (data.length() != 10000 + x) {
-                            throw new Exception(data.length() + " != " + x);
+
+        for (int itr = 0; itr < 10; itr++) {
+            final Connection conn = getConnection("optimizations");
+            Statement stat = conn.createStatement();
+            stat.execute("create table test(id int primary key, data clob)");
+            stat.execute("insert into test values(0, space(10000))");
+            stat.execute("insert into test values(1, space(10001))");
+            Task[] tasks = new Task[2];
+            for (int i = 0; i < tasks.length; i++) {
+                tasks[i] = new Task() {
+                    @Override
+                    public void call() throws Exception {
+                        PreparedStatement prep = conn.prepareStatement(
+                                "select * from test where id = ?");
+                        while (!stop) {
+                            int x = (int) (Math.random() * 2);
+                            prep.setInt(1, x);
+                            ResultSet rs = prep.executeQuery();
+                            rs.next();
+                            String data = rs.getString(2);
+                            if (data.length() != 10000 + x) {
+                                throw new Exception(data.length() + " != " + x);
+                            }
+                            rs.close();
                         }
-                        rs.close();
                     }
-                }
-            };
-            tasks[i].execute();
+                };
+                tasks[i].execute();
+            }
+            Thread.sleep(1000);
+            for (Task t : tasks) {
+                t.get();
+            }
+            stat.execute("drop table test");
+            conn.close();
         }
-        Thread.sleep(1000);
-        for (Task t : tasks) {
-            t.get();
-        }
-        stat.execute("drop table test");
-        conn.close();
     }
 
     private void testQueryCacheResetParams() throws SQLException {
