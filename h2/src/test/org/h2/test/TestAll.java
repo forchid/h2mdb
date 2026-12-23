@@ -1054,24 +1054,29 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
     /**
      * Run tests for MDB.
      */
-    private void testMDB() {
+    private void testMDB() throws SQLException {
         System.out.println();
         System.out.println("Test MDB (" + Utils.getMemoryUsed() + " KB used)");
 
-        // mdb store
-        addTest(new TestMDBStore());
-        addTest(new TestMDBTxIsolation());
-        addTest(new TestMDBSession());
+        beforeTest();
+        try {
+            // mdb store
+            addTest(new TestMDBStore());
+            addTest(new TestMDBTxIsolation());
+            addTest(new TestMDBSession());
 
-        // mdb db
-        addTest(new TestMDBIndex());
-        addTest(new TestMDBIndexHints());
-        addTest(new TestMDBSpatial());
-        addTest(new TestMDBTransaction());
-        addTest(new TestMDBLob());
-        addTest(new TestMDBFullText());
+            // mdb db
+            addTest(new TestMDBIndex());
+            addTest(new TestMDBIndexHints());
+            addTest(new TestMDBSpatial());
+            addTest(new TestMDBTransaction());
+            addTest(new TestMDBLob());
+            addTest(new TestMDBFullText());
 
-        runAddedTests(1);
+            runAddedTests(1);
+        } finally {
+            afterTest();
+        }
     }
 
     private void addTest(TestBase test) {

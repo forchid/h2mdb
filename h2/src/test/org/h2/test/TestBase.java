@@ -1472,6 +1472,26 @@ public abstract class TestBase {
                 + File.separator + "java";
     }
 
+    public static int getJavaVersion() {
+        String s = System.getProperty("java.version");
+        int i = s.indexOf('.');
+        if (i == -1) {
+            return -1;
+        } else {
+            int v = Integer.parseInt(s.substring(0, i));
+            if (v > 1) {
+                return v;
+            } else {
+                int j = s.indexOf('.', ++i);
+                if (j == -1) {
+                    return -1;
+                } else {
+                    return Integer.parseInt(s.substring(i, j));
+                }
+            }
+        }
+    }
+
     /**
      * Use up almost all memory.
      *
