@@ -229,8 +229,12 @@ public class MDBTable extends StoreTable {
                     Index index = indexes.get(--i);
                     index.remove(session, row);
                 }
-            } catch (Throwable nested) {
-                e.addSuppressed(nested);
+            } catch (Throwable ex) {
+                // Here can't handle `e` by duplicated key for index
+                // consistency, so must throw `ex` instead of `e`,
+                // then rollback the whole transaction on the top level.
+                ex.addSuppressed(e);
+                throw DbException.convert(ex);
             }
             throw DbException.convert(e);
         }

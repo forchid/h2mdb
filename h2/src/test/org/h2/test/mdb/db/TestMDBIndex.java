@@ -49,6 +49,10 @@ public class TestMDBIndex extends TestDbBase {
         testHashIndexOnMemoryTable();
         testErrorMessage();
         testDuplicateKeyException();
+        testNullPrimaryKeyException();
+        testNullUniqueKey();
+        testNullMultiColumnUniqueKey();
+        testNullIndex();
         int to = config.lockTimeout;
         config.lockTimeout = 50000;
         try {
@@ -201,6 +205,183 @@ public class TestMDBIndex extends TestDbBase {
                 assertContains(m, "IDX_TEST_NAME ON PUBLIC.TEST(NAME NULLS FIRST)");
                 assertContains(m, "'Hello'");
             }
+
+            // Test the atomicity for a single `INSERT` statement.
+            try (ResultSet rs = stat.executeQuery("select id, name from test")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("id"));
+                assertEquals("Hello", rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
+        }
+    }
+
+    private void testNullPrimaryKeyException() throws SQLException {
+        reconnect();
+        try {
+            stat.execute("create table test(id int primary key, name varchar(255))");
+            stat.execute("insert into TEST values(1, 'Hello')");
+            try {
+                stat.execute("insert into TEST values(NULL, 'World')");
+                fail();
+            } catch (SQLException ex) {
+                assertEquals(ErrorCode.NULL_NOT_ALLOWED, ex.getErrorCode());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, name from test")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("id"));
+                assertEquals("Hello", rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
+        }
+    }
+
+    private void testNullUniqueKey() throws SQLException {
+        reconnect();
+        try {
+            stat.execute("create table test(id int primary key, name varchar(255))");
+            stat.execute("create unique index u_idx_test_name on test(name)");
+            stat.execute("insert into TEST values(1, 'Hello')");
+            stat.execute("insert into TEST values(2, NULL)");
+            stat.execute("insert into TEST values(3, NULL)");
+
+            try (ResultSet rs = stat.executeQuery("select id, name from test order by id")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("id"));
+                assertEquals("Hello", rs.getString("name"));
+                assertTrue(rs.next());
+                assertEquals(2, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
+        }
+    }
+
+    private void testNullMultiColumnUniqueKey() throws SQLException {
+        reconnect();
+        try {
+            stat.execute("create table test(id int primary key, first_name varchar(50), last_name varchar(50))");
+            stat.execute("create unique index u_idx_test_name on test(first_name, last_name)");
+            stat.execute("insert into TEST values(1, 'Hello', 'World')");
+            stat.execute("insert into TEST values(2, NULL, 'B')");
+            stat.execute("insert into TEST values(3, 'A', NULL)");
+            stat.execute("insert into TEST values(4, NULL, NULL)");
+            stat.execute("insert into TEST values(5, NULL, NULL)");
+
+            try (ResultSet rs = stat.executeQuery("select count(*) from test")) {
+                assertTrue(rs.next());
+                assertEquals(5, rs.getInt(1));
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, last_name from test where first_name='A'")) {
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, last_name from test " +
+                    "where first_name='A' and last_name is null")) {
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, first_name from test where last_name = 'B'")) {
+                assertTrue(rs.next());
+                assertEquals(2, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, first_name from " +
+                    "test where first_name is null and last_name = 'B'")) {
+                assertTrue(rs.next());
+                assertEquals(2, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, first_name, last_name from " +
+                    "test where first_name is null and last_name is null order by id")) {
+                assertTrue(rs.next());
+                assertEquals(4, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertNull(rs.getString(3));
+
+                assertTrue(rs.next());
+                assertEquals(5, rs.getInt(1));
+                assertNull(rs.getString(2));
+                assertNull(rs.getString(3));
+
+                assertFalse(rs.next());
+            }
+
+            stat.execute("drop table test");
+        } finally {
+            disconnect();
+        }
+    }
+
+    private void testNullIndex() throws SQLException {
+        reconnect();
+        try {
+            stat.execute("create table test(id int primary key, name varchar(255))");
+            stat.execute("create index idx_test_name on test(name)");
+            stat.execute("insert into TEST values(1, 'Hello')");
+            stat.execute("insert into TEST values(2, NULL)");
+            stat.execute("insert into TEST values(3, NULL)");
+
+            try (ResultSet rs = stat.executeQuery("select id, name from test order by id")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("id"));
+                assertEquals("Hello", rs.getString("name"));
+                assertTrue(rs.next());
+                assertEquals(2, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, name from test where name is null order by id")) {
+                assertTrue(rs.next());
+                assertEquals(2, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt("id"));
+                assertNull(rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
+            try (ResultSet rs = stat.executeQuery("select id, name from test where name=null order by id")) {
+                assertFalse(rs.next());
+            }
+            try (ResultSet rs = stat.executeQuery("select id, name from test where name is not null order by id")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("id"));
+                assertEquals("Hello", rs.getString("name"));
+                assertFalse(rs.next());
+            }
+
             stat.execute("drop table test");
         } finally {
             disconnect();

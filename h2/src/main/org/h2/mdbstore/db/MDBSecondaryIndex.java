@@ -91,7 +91,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
                 SearchRow row = s.next();
 
                 if (needsUniqueCheck(row)) {
-                    checkUnique(dataMap, row, Long.MIN_VALUE);
+                    checkUnique(dataMap, row);
                 }
                 dataMap.put(row, ValueNull.INSTANCE);
 
@@ -113,7 +113,7 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         }
     }
 
-    private void checkUnique(MDBMap<SearchRow, Value> dataMap, SearchRow row, long newKey) {
+    private void checkUnique(MDBMap<SearchRow, Value> dataMap, SearchRow row) {
         RowFactory uniqueRowFactory = getUniqueRowFactory();
         SearchRow from = uniqueRowFactory.createRow();
         from.copyFrom(row);
@@ -125,12 +125,8 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         try (MDBKeyCursor<SearchRow> it = dataMap.keyIterator(from, to)) {
             while (it.hasNext()) {
                 SearchRow k = it.next();
-                if (newKey != k.getKey()) {
-                    if (dataMap.get(k) != null) {
-                        // committed
-                        throw getDuplicateKeyException(k.toString());
-                    }
-                    throw DbException.get(ErrorCode.CONCURRENT_UPDATE_1, this.table.getName());
+                if (Long.MIN_VALUE != k.getKey()) {
+                    throw getDuplicateKeyException(k.toString());
                 }
             }
         }
@@ -152,17 +148,13 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
         SearchRow key = convertToKey(row, null);
         boolean checkRequired = needsUniqueCheck(row);
         if (checkRequired) {
-            checkUnique(map, row, Long.MIN_VALUE);
+            checkUnique(map, row);
         }
 
         try {
             map.put(key, ValueNull.INSTANCE);
         } catch (LmdbException e) {
             throw this.mdbTable.convertException(e);
-        }
-
-        if (checkRequired) {
-            checkUnique(map, row, row.getKey());
         }
     }
 
