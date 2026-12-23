@@ -4,14 +4,23 @@
 ## The main features of h2mdb are:
 
 * Very fast, open source, JDBC API
-* Embedded and server modes; disk-based, in-memory or memory-mapped databases
+* Embedded and server modes
+* Disk-based, in-memory or memory-mapped databases
 * Transaction support, multi-version concurrency
 * Browser based Console application
 * ODBC driver
 * Fulltext search
-* Readonly transaction (MDBStore engine)
-* Encrypted databases (MVStore engine)
-* Row level lock (MVStore engine)
+
+MDBStore engine
+* Maintenance-free, no background cleanup, compaction, cache, logs, or crash recovery
+* Full ACID semantics, and deadlock-free serialized writes
+* Readonly transaction
+* Reader / writer transactions, readers do not block the writer, the writer do not block readers
+
+MVStore engine
+* Row level lock
+* Reader / writer transactions, readers and writers do not block each other
+* Encrypted databases
 
 More information: https://h2database.com
 

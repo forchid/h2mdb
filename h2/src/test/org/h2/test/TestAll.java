@@ -664,7 +664,6 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
      * Run the tests with a number of different settings.
      */
     private void runTests() throws SQLException {
-
         if (Boolean.getBoolean("abba")) {
             abbaLockingDetector = new AbbaLockingDetector().startCollecting();
         }
@@ -706,10 +705,12 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
 
         memory = true;
         test();
+        testMDB();
         memory = false;
 
         lazy = true;
         test();
+        testMDB();
         lazy = false;
 
         networked = false;
@@ -721,6 +722,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         cacheType = "SOFT_LRU";
         cipher = "AES";
         test();
+        testMDB();
 
         diskUndo = false;
         diskResult = false;
@@ -735,6 +737,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
             networked = true;
             ssl = true;
             test();
+            testMDB();
 
             big = true;
             smallLog = false;
@@ -742,6 +745,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
             ssl = false;
             traceLevelFile = 0;
             test();
+            testMDB();
             testAdditional();
 
             big = false;
@@ -1065,6 +1069,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
 
         // mdb db
         addTest(new TestMDBIndex());
+        addTest(new TestMDBIndexHints());
         addTest(new TestMDBSpatial());
         addTest(new TestMDBTransaction());
         addTest(new TestMDBLob());
