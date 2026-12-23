@@ -39,7 +39,9 @@ public class TestMDBSpatial extends TestDbBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.networked = true;
+        test.testFromMain();
     }
 
     @Override

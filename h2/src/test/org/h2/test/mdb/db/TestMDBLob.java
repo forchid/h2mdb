@@ -50,8 +50,9 @@ public class TestMDBLob extends TestDbBase {
         TestAll config = test.config;
         //config.traceTest = true;
         //config.memory = true;
-        test.config.big = true;
+        config.big = true;
         config.diskResult = true;
+        config.networked = true;
         //config.traceLevelFile = 1;
         //config.throttle = 1;
 
@@ -523,46 +524,48 @@ public class TestMDBLob extends TestDbBase {
     }
 
     private void testConcurrentCreate() throws Exception {
-        deleteDb("lob");
-        try (JdbcConnection conn1 = (JdbcConnection) getConnection("lob");
-             JdbcConnection conn2 = (JdbcConnection) getConnection("lob")) {
-            Statement stat1 = conn1.createStatement();
-            stat1.executeUpdate("set lock_timeout 200");
-            Statement stat2 = conn2.createStatement();
-            stat2.executeUpdate("set lock_timeout 200");
+        for (int itr = 0; itr < 3; itr++) {
+            deleteDb("lob");
+            try (JdbcConnection conn1 = (JdbcConnection) getConnection("lob");
+                 JdbcConnection conn2 = (JdbcConnection) getConnection("lob")) {
+                Statement stat1 = conn1.createStatement();
+                stat1.executeUpdate("set lock_timeout 1000");
+                Statement stat2 = conn2.createStatement();
+                stat2.executeUpdate("set lock_timeout 1000");
 
-            final byte[] buffer = new byte[10000];
-            Task task1 = new Task() {
-                @Override
-                public void call() throws Exception {
-                    while (!stop) {
-                        Blob b = conn1.createBlob();
-                        try (OutputStream out = b.setBinaryStream(1)) {
-                            out.write(buffer);
+                final byte[] buffer = new byte[10000];
+                Task task1 = new Task() {
+                    @Override
+                    public void call() throws Exception {
+                        while (!stop) {
+                            Blob b = conn1.createBlob();
+                            try (OutputStream out = b.setBinaryStream(1)) {
+                                out.write(buffer);
+                            }
                         }
                     }
-                }
-            };
-            Task task2 = new Task() {
-                @Override
-                public void call() throws Exception {
-                    while (!stop) {
-                        Blob b = conn2.createBlob();
-                        try (OutputStream out = b.setBinaryStream(1)) {
-                            out.write(buffer);
+                };
+                Task task2 = new Task() {
+                    @Override
+                    public void call() throws Exception {
+                        while (!stop) {
+                            Blob b = conn2.createBlob();
+                            try (OutputStream out = b.setBinaryStream(1)) {
+                                out.write(buffer);
+                            }
                         }
                     }
-                }
-            };
-            task1.execute();
-            task2.execute();
-            try {
-                Thread.sleep(1000);
-            } finally {
+                };
+                task1.execute();
+                task2.execute();
                 try {
-                    task1.get();
+                    Thread.sleep(1000);
                 } finally {
-                    task2.get();
+                    try {
+                        task1.get();
+                    } finally {
+                        task2.get();
+                    }
                 }
             }
         }

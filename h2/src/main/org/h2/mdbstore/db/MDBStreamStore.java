@@ -494,7 +494,14 @@ public final class MDBStreamStore implements AutoCloseable {
                 skip += n;
             }
             pos += n;
+            tryClose();
             return n;
+        }
+
+        private void tryClose() {
+            if (this.pos >= this.length) {
+                close();
+            }
         }
 
         @Override
@@ -517,12 +524,14 @@ public final class MDBStreamStore implements AutoCloseable {
                 if (buffer == null) {
                     buffer = nextBuffer();
                     if (buffer == null) {
+                        close();
                         return -1;
                     }
                 }
                 int result = buffer.read(b, off, len);
                 if (result > 0) {
                     pos += result;
+                    tryClose();
                     return result;
                 }
                 buffer = null;

@@ -159,6 +159,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
 
     @Override
     public ValueBlob createBlob(InputStream in, long maxLength) {
+        boolean closeIn = maxLength == -1;
         try {
             if (maxLength != -1
                     && maxLength <= database.getMaxLengthInplaceLob()) {
@@ -182,7 +183,9 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         } catch (IOException e) {
             throw DbException.convertIOException(e, null);
         } finally {
-            IOUtils.closeSilently(in);
+            if (closeIn) {
+                IOUtils.closeSilently(in);
+            }
         }
     }
 

@@ -7,12 +7,8 @@ package org.h2.test;
 
 import java.lang.management.ManagementFactory;
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.*;
 import java.util.Map.Entry;
-import java.util.Properties;
-import java.util.TimerTask;
 import java.util.concurrent.TimeUnit;
 
 import org.h2.Driver;
@@ -1165,10 +1161,21 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         DeleteDbFiles.execute(TestBase.BASE_TEST_DIR, null, true);
         FileUtils.deleteRecursive("trace.db", false);
         if (networked) {
-            String[] args = ssl ? new String[] { "-ifNotExists", "-tcpSSL" } : new String[] { "-ifNotExists" };
-            server = Server.createTcpServer(args);
+            List<String> args = new ArrayList<>();
+            args.add("-ifNotExists");
+            if (this.ssl) {
+                args.add("-tcpSSL");
+            }
+            boolean traceServer = Boolean.getBoolean("traceServer");
+            if (traceServer) {
+                args.add("-trace");
+            }
+            server = Server.createTcpServer(args.toArray(new String[0]));
             try {
                 server.start();
+                if (traceServer) {
+                    System.out.println("H2 server url: " + this.server.getURL());
+                }
             } catch (SQLException e) {
                 System.out.println("FAIL: can not start server (may already be running)");
                 server = null;
@@ -1185,6 +1192,10 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         }
         FileUtils.deleteRecursive("trace.db", true);
         FileUtils.deleteRecursive(TestBase.BASE_TEST_DIR, true);
+    }
+
+    public String getServerURL() {
+        return this.server == null? null: this.server.getURL();
     }
 
     public int getPort() {

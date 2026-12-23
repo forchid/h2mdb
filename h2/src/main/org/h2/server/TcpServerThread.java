@@ -15,6 +15,7 @@ import java.net.Socket;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.h2.api.ErrorCode;
@@ -57,6 +58,9 @@ public class TcpServerThread implements Runnable {
     private final TcpServer server;
     private SessionLocal session;
     private boolean stop;
+    // The server flag for reading the socket. The thread must stop
+    // when failed to read, because the protocol corrupted since here.
+    private boolean reading;
     private Thread thread;
     private Command commit;
     private final SmallMap cache =
@@ -188,16 +192,28 @@ public class TcpServerThread implements Runnable {
                 sendError(e,true);
                 stop = true;
             }
-            while (!stop) {
+
+            while (!this.stop) {
                 try {
+                    this.session.tryBindLobStorage();
                     process();
-                } catch (Throwable e) {
+                } catch (IOException e) {
+                    if (this.reading) {
+                        sendError(e, true);
+                        this.stop = true;
+                    } else {
+                        throw e;
+                    }
+                } catch (Exception e) {
                     sendError(e, true);
+                    if (this.reading) {
+                        this.stop = true;
+                    }
                 }
             }
             trace("Disconnect");
         } catch (Throwable e) {
-            server.traceError(e);
+            this.server.traceError(e);
         } finally {
             close();
         }
@@ -207,20 +223,32 @@ public class TcpServerThread implements Runnable {
         if (session != null) {
             RuntimeException closeError = null;
             try {
-                session.close();
-                server.removeConnection(threadId);
-            } catch (RuntimeException e) {
-                closeError = e;
-                server.traceError(e);
-            } catch (Exception e) {
-                server.traceError(e);
+                cleanLobs();
             } finally {
-                session = null;
+                try {
+                    session.close();
+                    server.removeConnection(threadId);
+                } catch (RuntimeException e) {
+                    closeError = e;
+                    server.traceError(e);
+                } catch (Exception e) {
+                    server.traceError(e);
+                } finally {
+                    session = null;
+                }
             }
             if (closeError != null) {
                 throw closeError;
             }
         }
+    }
+
+    private void cleanLobs() {
+        for (Map.Entry<Long, CachedInputStream> item:  this.lobs.entrySet()) {
+            InputStream in = item.getValue();
+            IOUtils.closeSilently(in);
+        }
+        this.lobs.clear();
     }
 
     /**
@@ -240,18 +268,23 @@ public class TcpServerThread implements Runnable {
     }
 
     private void sendError(Throwable t, boolean withStatus) {
+        boolean failed = true;
         try {
             if (withStatus) {
                 transfer.writeInt(SessionRemote.STATUS_ERROR);
             }
             sendSQLException(DbException.convert(t).getSQLException());
             transfer.flush();
+            failed = false;
         } catch (Exception e) {
             if (!transfer.isClosed()) {
                 server.traceError(e);
             }
-            // if writing the error does not work, close the connection
-            stop = true;
+        } finally {
+            if (failed) {
+                // If writing the error does not work, close the connection
+                stop = true;
+            }
         }
     }
 
@@ -269,7 +302,10 @@ public class TcpServerThread implements Runnable {
             message = e.getMessage();
             sql = null;
         }
-        transfer.writeString(e.getSQLState()).writeString(message).writeString(sql).writeInt(e.getErrorCode())
+        transfer.writeString(e.getSQLState())
+                .writeString(message)
+                .writeString(sql)
+                .writeInt(e.getErrorCode())
                 .writeString(trace);
     }
 
@@ -284,12 +320,16 @@ public class TcpServerThread implements Runnable {
 
     private void process() throws IOException {
         final SessionLocal session = this.session;
+        this.reading = true;
         int operation = transfer.readInt();
+        this.reading = false;
         switch (operation) {
         case SessionRemote.SESSION_PREPARE:
         case SessionRemote.SESSION_PREPARE_READ_PARAMS2: {
+            this.reading = true;
             int id = transfer.readInt();
             String sql = transfer.readString();
+            this.reading = false;
             int old = session.getModificationId();
             Command command = session.prepareLocal(sql);
             boolean readonly = command.isReadOnly();
@@ -332,8 +372,10 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.COMMAND_GET_META_DATA: {
+            this.reading = true;
             int id = transfer.readInt();
             int objectId = transfer.readInt();
+            this.reading = false;
             Command command = (Command) cache.getObject(id, false);
             ResultInterface result = command.getMetaData();
             cache.addObject(objectId, result);
@@ -347,12 +389,14 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.COMMAND_EXECUTE_QUERY: {
+            this.reading = true;
             int id = transfer.readInt();
             int objectId = transfer.readInt();
             long maxRows = transfer.readRowCount();
             int fetchSize = transfer.readInt();
             Command command = (Command) cache.getObject(id, false);
             setParameters(command);
+            this.reading = false;
             int old = session.getModificationId();
             ResultInterface result;
             session.lock();
@@ -375,10 +419,12 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.COMMAND_EXECUTE_UPDATE: {
+            this.reading = true;
             int id = transfer.readInt();
             Command command = (Command) cache.getObject(id, false);
             setParameters(command);
             Object generatedKeysRequest = readGeneratedKeysRequest();
+            this.reading = false;
             int old = session.getModificationId();
             ResultWithGeneratedKeys result;
             session.lock();
@@ -404,7 +450,9 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.COMMAND_CLOSE: {
+            this.reading = true;
             int id = transfer.readInt();
+            this.reading = false;
             Command command = (Command) cache.getObject(id, true);
             if (command != null) {
                 command.close();
@@ -413,8 +461,10 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.RESULT_FETCH_ROWS: {
+            this.reading = true;
             int id = transfer.readInt();
             int count = transfer.readInt();
+            this.reading = false;
             ResultInterface result = (ResultInterface) cache.getObject(id, false);
             transfer.writeInt(SessionRemote.STATUS_OK);
             sendRows(result, count);
@@ -422,13 +472,17 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.RESULT_RESET: {
+            this.reading = true;
             int id = transfer.readInt();
+            this.reading = false;
             ResultInterface result = (ResultInterface) cache.getObject(id, false);
             result.reset();
             break;
         }
         case SessionRemote.RESULT_CLOSE: {
+            this.reading = true;
             int id = transfer.readInt();
+            this.reading = false;
             ResultInterface result = (ResultInterface) cache.getObject(id, true);
             if (result != null) {
                 result.close();
@@ -437,25 +491,31 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.CHANGE_ID: {
+            this.reading = true;
             int oldId = transfer.readInt();
             int newId = transfer.readInt();
+            this.reading = false;
             Object obj = cache.getObject(oldId, false);
             cache.freeObject(oldId);
             cache.addObject(newId, obj);
             break;
         }
         case SessionRemote.SESSION_SET_ID: {
+            this.reading = true;
             sessionId = transfer.readString();
             if (clientVersion >= Constants.TCP_PROTOCOL_VERSION_20) {
                 session.setTimeZone(TimeZoneProvider.ofId(transfer.readString()));
             }
+            this.reading = false;
             transfer.writeInt(SessionRemote.STATUS_OK)
                 .writeBoolean(session.getAutoCommit())
                 .flush();
             break;
         }
         case SessionRemote.SESSION_SET_AUTOCOMMIT: {
+            this.reading = true;
             boolean autoCommit = transfer.readBoolean();
+            this.reading = false;
             session.setAutoCommit(autoCommit);
             transfer.writeInt(SessionRemote.STATUS_OK).flush();
             break;
@@ -466,24 +526,48 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.LOB_READ: {
+            this.reading = true;
             long lobId = transfer.readLong();
             byte[] hmac = transfer.readBytes();
             long offset = transfer.readLong();
             int length = transfer.readInt();
+            this.reading = false;
             transfer.verifyLobMac(hmac, lobId);
+
+            byte[] buff;
             CachedInputStream in = lobs.get(lobId);
-            if (in == null || in.getPos() != offset) {
-                LobStorageInterface lobStorage = session.getDataHandler().getLobStorage();
-                // only the lob id is used
-                InputStream lobIn = lobStorage.getInputStream(lobId, -1);
-                in = new CachedInputStream(lobIn);
-                lobs.put(lobId, in);
-                lobIn.skip(offset);
+            boolean failed = true;
+            try {
+                if (in == null || in.getPos() != offset) {
+                    LobStorageInterface lobStorage = session.getDataHandler().getLobStorage();
+                    // only the lob id is used
+                    InputStream lobIn = lobStorage.getInputStream(lobId, -1);
+                    try {
+                        in = new CachedInputStream(lobIn);
+                        lobs.put(lobId, in);
+                        lobIn.skip(offset);
+                        failed = false;
+                    } finally {
+                        if (failed) {
+                            IOUtils.closeSilently(lobIn);
+                        }
+                    }
+                    failed = true;
+                }
+                // limit the buffer size
+                length = Math.min(16 * Constants.IO_BUFFER_SIZE, length);
+                buff = new byte[length];
+                length = IOUtils.readFully(in, buff, length);
+                failed = false;
+            } catch (IOException e) {
+                String message = "Failed to read the lob from its' storage";
+                throw DbException.convertIOException(e, message);
+            } finally {
+                if (failed) {
+                    IOUtils.closeSilently(in);
+                }
             }
-            // limit the buffer size
-            length = Math.min(16 * Constants.IO_BUFFER_SIZE, length);
-            byte[] buff = new byte[length];
-            length = IOUtils.readFully(in, buff, length);
+
             transfer.writeInt(SessionRemote.STATUS_OK);
             transfer.writeInt(length);
             transfer.writeBytes(buff, 0, length);
@@ -491,12 +575,14 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.GET_JDBC_META: {
+            this.reading = true;
             int code = transfer.readInt();
             int length = transfer.readInt();
             Value[] args = new Value[length];
             for (int i = 0; i < length; i++) {
                 args[i] = transfer.readValue(null);
             }
+            this.reading = false;
             int old = session.getModificationId();
             ResultInterface result;
             session.lock();
@@ -518,6 +604,7 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.COMMAND_EXECUTE_BATCH_UPDATE: {
+            this.reading = true;
             int id = transfer.readInt();
             Command command = (Command) cache.getObject(id, false);
             int size = transfer.readInt();
@@ -531,6 +618,7 @@ public class TcpServerThread implements Runnable {
                 batchParameters.add(parameters);
             }
             Object generatedKeysRequest = readGeneratedKeysRequest();
+            this.reading = false;
             int old = session.getModificationId();
             BatchResult result;
             session.lock();
@@ -563,7 +651,9 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.SESSION_SET_READONLY: {
+            this.reading = true;
             boolean readOnly = this.transfer.readBoolean();
+            this.reading = false;
             session.setReadOnly(readOnly);
             this.transfer.writeInt(SessionRemote.STATUS_OK).flush();
             break;

@@ -488,8 +488,11 @@ public abstract class TestBase {
      */
     public final void testFromMain() throws Exception {
         config.beforeTest();
-        test();
-        config.afterTest();
+        try {
+            test();
+        } finally {
+            config.afterTest();
+        }
     }
 
     /**

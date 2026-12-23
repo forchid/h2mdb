@@ -360,6 +360,7 @@ public class IOUtils {
             while (len > 0) {
                 int l = in.read(buffer, result, len);
                 if (l < 0) {
+                    in.close();
                     break;
                 }
                 result += l;

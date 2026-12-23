@@ -42,7 +42,12 @@ public class SmallLRUCache<K, V> extends LinkedHashMap<K, V> {
 
     @Override
     protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
-        return size() > size;
+        if (size() > this.size) {
+            IOUtils.closeSilently(eldest.getKey());
+            IOUtils.closeSilently(eldest.getValue());
+            return true;
+        }
+        return false;
     }
 
 }

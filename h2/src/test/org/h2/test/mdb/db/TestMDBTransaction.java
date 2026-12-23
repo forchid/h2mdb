@@ -30,8 +30,9 @@ public class TestMDBTransaction extends TestDbBase {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase init = TestBase.createCaller().init();
-        init.testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.networked = true;
+        test.testFromMain();
     }
 
     @Override

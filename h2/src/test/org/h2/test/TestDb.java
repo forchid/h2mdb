@@ -73,11 +73,13 @@ public abstract class TestDb extends TestBase {
             }
         }
         if (config.networked) {
+            String serverURL = config.getServerURL();
             if (config.ssl) {
-                url = "ssl://localhost:"+config.getPort()+"/" + name;
+                url = serverURL == null? "ssl://localhost:"+config.getPort(): serverURL;
             } else {
-                url = "tcp://localhost:"+config.getPort()+"/" + name;
+                url = serverURL == null? "tcp://localhost:"+config.getPort(): serverURL;
             }
+            url += "/" + name;
         } else if (config.googleAppEngine) {
             url = "gae://" + name +
                     ";FILE_LOCK=NO;AUTO_SERVER=FALSE;DB_CLOSE_ON_EXIT=FALSE";
