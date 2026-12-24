@@ -158,13 +158,16 @@ public abstract class Command implements CommandInterface {
 
     @Override
     public void stop(boolean commitIfAutoCommit) {
-        if (this.session.isOpen()) {
+        SessionLocal s = this.session;
+        if (s.isOpen()) {
             finishIfNonTransactional();
-            if (commitIfAutoCommit && isTransactional() && this.session.getAutoCommit()) {
-                if (this.session.isTransactionAborted()) {
-                    this.session.rollback();
-                } else {
-                    this.session.commit(false);
+            if (commitIfAutoCommit && isTransactional() && s.getAutoCommit()) {
+                if (!s.isSingleWriter() || s.getCurrentCommand() == null) {
+                    if (s.isTransactionAborted()) {
+                        s.rollback();
+                    } else {
+                        s.commit(false);
+                    }
                 }
             }
         }
@@ -391,14 +394,15 @@ public abstract class Command implements CommandInterface {
 
     private void finishIfNonTransactional() {
         if (!isTransactional()) {
-            boolean autoCommit = this.session.getAutoCommit();
-            if (this.session.isTransactionAborted()) {
-                this.session.rollback();
+            SessionLocal s = this.session;
+            boolean autoCommit = s.getAutoCommit();
+            if (s.isTransactionAborted()) {
+                s.rollback();
             } else {
-                this.session.commit(true);
+                s.commit(true);
             }
-            if (!autoCommit && this.session.getAutoCommit()) {
-                this.session.begin();
+            if (!autoCommit && s.getAutoCommit()) {
+                s.begin();
             }
         }
     }

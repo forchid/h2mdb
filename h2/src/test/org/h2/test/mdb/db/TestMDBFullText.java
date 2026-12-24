@@ -41,7 +41,8 @@ public class TestMDBFullText extends TestMDBDb {
         TestBase test = TestBase.createCaller().init();
         test.config.traceTest = true;
         test.config.memory = true;
-        test.config.networked = true;
+        //test.config.networked = true;
+        //test.config.lazy = true;
         test.testFromMain();
     }
 

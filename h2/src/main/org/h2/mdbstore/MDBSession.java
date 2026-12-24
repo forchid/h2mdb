@@ -433,14 +433,18 @@ public class MDBSession implements AutoCloseable {
 
     private void checkNotClosed() {
         if (this.closed) {
-            throw new MDBSessionClosedException();
+            throw new MDBSessionClosedException(this + " closed");
         }
     }
 
     public static class MDBSessionClosedException extends LmdbException {
 
         MDBSessionClosedException() {
-            super("MDBSession closed");
+            this("MDBSession closed");
+        }
+
+        MDBSessionClosedException(String message) {
+            super(message);
         }
 
         MDBSessionClosedException(String message, Throwable cause) {

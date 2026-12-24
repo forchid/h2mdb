@@ -32,7 +32,8 @@ public class TestMDBTransaction extends TestMDBDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.networked = true;
-        test.config.traceTest = true;
+        test.config.lazy = true;
+        test.config.traceTest = false;
         test.testFromMain();
     }
 

@@ -219,6 +219,31 @@ public class TcpServerThread implements Runnable {
         }
     }
 
+    private void closeResult(ResultInterface result) {
+        if (result.isClosed()) {
+            return;
+        }
+
+        try (result) {
+            // Try to release transaction resources for lazy result.
+            SessionLocal session = this.session;
+            if (result.isLazy() && session.isSingleWriter()) {
+                session.lock();
+                try {
+                    if (session.getAutoCommit() && session.isOpen()) {
+                        if (session.isTransactionAborted()) {
+                            session.rollback();
+                        } else {
+                            session.commit(false);
+                        }
+                    }
+                } finally {
+                    session.unlock();
+                }
+            }
+        }
+    }
+
     private void closeSession() {
         if (session != null) {
             RuntimeException closeError = null;
@@ -485,7 +510,7 @@ public class TcpServerThread implements Runnable {
             this.reading = false;
             ResultInterface result = (ResultInterface) cache.getObject(id, true);
             if (result != null) {
-                result.close();
+                closeResult(result);
                 cache.freeObject(id);
             }
             break;
