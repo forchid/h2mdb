@@ -108,7 +108,20 @@ public abstract class LazyResult extends FetchedResult {
 
     @Override
     public void close() {
-        closed = true;
+        if (this.closed) {
+            return;
+        }
+
+        this.closed = true;
+        SessionLocal session = this.session;
+        // Release transaction resources for lazy result.
+        if (session.getAutoCommit() && session.isOpen()) {
+            if (session.isTransactionAborted()) {
+                session.rollback();
+            } else {
+                session.commit(false);
+            }
+        }
     }
 
     @Override

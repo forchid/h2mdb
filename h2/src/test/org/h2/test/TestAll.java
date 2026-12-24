@@ -245,10 +245,6 @@ import org.h2.util.Utils;
  */
 public class TestAll {
 
-    static {
-        // Locale.setDefault(new Locale("ru", "ru"));
-    }
-
 /*
 
 PIT test:
@@ -415,7 +411,7 @@ java org.h2.test.TestAll timer
     /**
      * The list of tests.
      */
-    ArrayList<TestBase> tests = new ArrayList<>();
+    final ArrayList<TestBase> tests = new ArrayList<>();
 
     private Server server;
 
@@ -449,8 +445,8 @@ java org.h2.test.TestAll timer
 
         // use lower values, to better test those cases,
         // and (for delays) to speed up the tests
-
         System.setProperty("h2.maxMemoryRows", "100");
+        System.setProperty("h2.mdbNosync", "true");
 
         System.setProperty("h2.delayWrongPasswordMin", "0");
         System.setProperty("h2.delayWrongPasswordMax", "0");
@@ -772,7 +768,6 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
         testMDB();
 
         test();
-        // testUnit();
     }
 
     /**
@@ -780,8 +775,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
      */
     private void test() throws SQLException {
         System.out.println();
-        System.out.println("Test " + toString() +
-                " (" + Utils.getMemoryUsed() + " KB used)");
+        System.out.println("Test " + this + " (" + Utils.getMemoryUsed() + " KB used)");
         beforeTest();
         try {
             // db
@@ -939,6 +933,8 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
      * Run additional tests.
      */
     private void testAdditional() {
+        System.out.println();
+        System.out.println("Test additional "+ this +" (" + Utils.getMemoryUsed() + " KB used)");
         if (networked) {
             throw new RuntimeException("testAdditional() is not allowed in networked mode");
         }
@@ -980,7 +976,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
      */
     private void testUtils() {
         System.out.println();
-        System.out.println("Test utilities (" + Utils.getMemoryUsed() + " KB used)");
+        System.out.println("Test utilities "+ this + " (" + Utils.getMemoryUsed() + " KB used)");
 
         // mv store
         addTest(new TestCacheConcurrentLIRS());
@@ -1056,7 +1052,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
      */
     private void testMDB() throws SQLException {
         System.out.println();
-        System.out.println("Test MDB (" + Utils.getMemoryUsed() + " KB used)");
+        System.out.println("Test MDB "+ this + " (" + Utils.getMemoryUsed() + " KB used)");
 
         beforeTest();
         try {
@@ -1072,6 +1068,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
             addTest(new TestMDBTransaction());
             addTest(new TestMDBLob());
             addTest(new TestMDBFullText());
+            addTest(new TestMDBAnalyzeTableTx());
 
             runAddedTests(1);
         } finally {

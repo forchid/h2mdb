@@ -13,7 +13,7 @@ import org.h2.message.DbException;
 import org.h2.store.FileLister;
 import org.h2.test.TestAll;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.tools.SimpleResultSet;
 import org.h2.util.IOUtils;
 import org.h2.util.JdbcUtils;
@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Tests LOB and CLOB data types.
  */
-public class TestMDBLob extends TestDbBase {
+public class TestMDBLob extends TestMDBDb {
 
     private static final String MORE_THAN_128_CHARS =
             "12345678901234567890123456789012345678901234567890" +
@@ -53,6 +53,7 @@ public class TestMDBLob extends TestDbBase {
         config.big = true;
         config.diskResult = true;
         config.networked = true;
+        config.lazy = true;
         //config.traceLevelFile = 1;
         //config.throttle = 1;
 

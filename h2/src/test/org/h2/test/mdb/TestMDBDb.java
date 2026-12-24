@@ -7,7 +7,11 @@ package org.h2.test.mdb;
 
 import org.h2.test.TestDb;
 
-public abstract class TestDbBase extends TestDb {
+public abstract class TestMDBDb extends TestDb {
+
+    static {
+        System.setProperty("h2.mdbNosync", "true");
+    }
 
     @Override
     protected String getURL(String name, boolean admin) {

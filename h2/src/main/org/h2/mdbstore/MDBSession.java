@@ -230,7 +230,11 @@ public class MDBSession implements AutoCloseable {
     }
 
     private boolean hasActiveTx() {
-        return (this.txnState != null || this.store.writeSem.heldWriteSem(this));
+        if (this.readOnly) {
+            return this.txnState != null;
+        } else {
+            return this.store.writeSem.heldWriteSem(this);
+        }
     }
 
     @Override
@@ -249,7 +253,9 @@ public class MDBSession implements AutoCloseable {
             if (this.closed) {
                 return;
             }
-            rollback();
+            if (hasActiveTx()) {
+                rollback();
+            }
             this.closed = true;
         } finally {
             this.lock.unlock();
@@ -349,8 +355,8 @@ public class MDBSession implements AutoCloseable {
                         this.executor);
                 failed = false;
                 boolean shouldRel = f.join();
-                if (close) close();
                 if (shouldRel) tryReleaseResources(xlock);
+                if (close) close();
             } catch (CompletionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof RuntimeException) {

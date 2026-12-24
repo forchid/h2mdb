@@ -276,6 +276,14 @@ public class DbSettings extends SettingsBase {
     public final boolean mdbStore = get("MDB_STORE", false);
 
     /**
+     * Database setting <code>MDB_NOSYNC</code>
+     * (default: false).
+     * Use the env flags <code>MDB_NOSYNC</code> for the LMDB storage engine.
+     * @since 2.5.252
+     */
+    public final boolean mdbNoSync = get("MDB_NOSYNC", false);
+
+    /**
      * Database setting <code>COMPRESS</code>
      * (default: false).
      * Compress data when storing.

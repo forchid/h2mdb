@@ -89,6 +89,9 @@ public class MDBStoreEngine implements StoreEngine {
         int lockTimeout = db.getLockTimeout();
         boolean failed = true;
         try {
+            if (db.getSettings().mdbNoSync) {
+                builder.noSync();
+            }
             this.mdbStore = builder.lockTimeout(lockTimeout).open();
             this.txEngine = new MDBTxEngine(db, this,
                     new MetaType<>(db, null),

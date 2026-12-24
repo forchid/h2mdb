@@ -6,7 +6,7 @@
 package org.h2.test.mdb.store;
 
 import org.h2.mdbstore.MDBStore;
-import org.h2.test.mdb.TestBase;
+import org.h2.test.mdb.TestMDBBase;
 import org.h2.test.mdb.Utils;
 
 import java.util.Map;
@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch;
 /**
  * Test the LMDB txn isolation level.
  */
-public class TestMDBTxIsolation extends TestBase {
+public class TestMDBTxIsolation extends TestMDBBase {
 
     /**
      * Run just this test.

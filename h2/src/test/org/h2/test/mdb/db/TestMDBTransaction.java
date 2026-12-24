@@ -8,7 +8,7 @@ package org.h2.test.mdb.db;
 import org.h2.api.ErrorCode;
 import org.h2.engine.Constants;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.test.mdb.Utils;
 
 import java.sql.*;
@@ -22,7 +22,7 @@ import java.util.concurrent.CountDownLatch;
  * Transactional tests, including transaction isolation tests, read write mode tests
  * and tests related to savepoints.
  */
-public class TestMDBTransaction extends TestDbBase {
+public class TestMDBTransaction extends TestMDBDb {
 
     /**
      * Run just this test.

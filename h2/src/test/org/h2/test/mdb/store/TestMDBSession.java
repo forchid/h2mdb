@@ -10,7 +10,7 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.store.fs.FileUtils;
-import org.h2.test.mdb.TestBase;
+import org.h2.test.mdb.TestMDBBase;
 import org.h2.test.mdb.Utils;
 import org.h2.test.store.RowDataType;
 import org.h2.util.IOUtils;
@@ -30,7 +30,7 @@ import java.util.function.Supplier;
 /**
  * Tests the MDBSession.
  */
-public class TestMDBSession extends TestBase {
+public class TestMDBSession extends TestMDBBase {
 
     /**
      * Run just this test.

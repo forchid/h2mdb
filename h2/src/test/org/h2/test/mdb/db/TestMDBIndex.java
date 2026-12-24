@@ -8,7 +8,7 @@ package org.h2.test.mdb.db;
 import org.h2.api.ErrorCode;
 import org.h2.command.query.Select;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.tools.SimpleResultSet;
 import org.h2.value.ValueInteger;
 
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Index tests for MDB storage engine.
  */
-public class TestMDBIndex extends TestDbBase {
+public class TestMDBIndex extends TestMDBDb {
 
     private static int testFunctionIndexCounter;
 
@@ -39,6 +39,7 @@ public class TestMDBIndex extends TestDbBase {
         test.config.diskResult = true;
         test.config.traceTest = false;
         test.config.networked = true;
+        test.config.lazy = true;
         test.testFromMain();
     }
 

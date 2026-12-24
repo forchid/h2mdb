@@ -6,13 +6,18 @@
 package org.h2.test.mdb;
 
 import org.h2.store.fs.FileUtils;
+import org.h2.test.TestBase;
 
 import java.io.File;
 
 /**
  * The MDBStore base test.
  */
-public abstract class TestBase extends org.h2.test.TestBase {
+public abstract class TestMDBBase extends TestBase {
+
+    static {
+        System.setProperty("h2.mdbNosync", "true");
+    }
 
     protected String prepareFile() {
         return prepareFile(null);

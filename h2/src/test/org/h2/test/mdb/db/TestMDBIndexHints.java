@@ -7,7 +7,7 @@ package org.h2.test.mdb.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.util.IOUtils;
 
 import java.sql.Connection;
@@ -18,7 +18,7 @@ import java.sql.Statement;
 /**
  * Tests the index hints feature of this database.
  */
-public class TestMDBIndexHints extends TestDbBase {
+public class TestMDBIndexHints extends TestMDBDb {
 
     private Connection conn;
 

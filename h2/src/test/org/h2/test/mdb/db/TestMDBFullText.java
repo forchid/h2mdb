@@ -8,7 +8,7 @@ package org.h2.test.mdb.db;
 import org.h2.fulltext.FullText;
 import org.h2.store.fs.FileUtils;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.util.IOUtils;
 import org.h2.util.Task;
 
@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Fulltext search tests for MDBStore engine.
  */
-public class TestMDBFullText extends TestDbBase {
+public class TestMDBFullText extends TestMDBDb {
 
     /**
      * The words used in this test.

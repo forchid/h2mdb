@@ -7,7 +7,7 @@ package org.h2.test.mdb.db;
 
 import org.h2.api.Aggregate;
 import org.h2.test.TestBase;
-import org.h2.test.mdb.TestDbBase;
+import org.h2.test.mdb.TestMDBDb;
 import org.h2.tools.SimpleResultSet;
 import org.h2.tools.SimpleRowSource;
 import org.h2.util.HasSQL;
@@ -29,7 +29,7 @@ import java.util.Random;
  * @author Noel Grandin
  * @author Nicolas Fortin, Atelier SIG, IRSTV FR CNRS 24888
  */
-public class TestMDBSpatial extends TestDbBase {
+public class TestMDBSpatial extends TestMDBDb {
 
     private static final String URL = "spatial";
 

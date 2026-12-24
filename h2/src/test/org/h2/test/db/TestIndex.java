@@ -42,6 +42,8 @@ public class TestIndex extends TestDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.diskResult = true;
+        test.config.networked = true;
+        test.config.lazy = true;
         test.testFromMain();
     }
 

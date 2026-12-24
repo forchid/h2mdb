@@ -13,7 +13,7 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.ObjectDataType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.store.fs.FileUtils;
-import org.h2.test.mdb.TestBase;
+import org.h2.test.mdb.TestMDBBase;
 import org.h2.test.mdb.Utils;
 import org.h2.test.store.RowDataType;
 import org.lmdbjava.Dbi;
@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 /**
  * Tests the MDBStore.
  */
-public class TestMDBStore extends TestBase {
+public class TestMDBStore extends TestMDBBase {
 
     /**
      * Run just this test.

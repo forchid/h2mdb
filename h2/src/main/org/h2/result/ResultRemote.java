@@ -177,7 +177,9 @@ public final class ResultRemote extends FetchedResult {
         session.lock();
         try {
             session.traceOperation("RESULT_CLOSE", id);
-            transfer.writeInt(SessionRemote.RESULT_CLOSE).writeInt(id);
+            transfer.writeInt(SessionRemote.RESULT_CLOSE)
+                    .writeInt(id)
+                    .flush(); // Note that here must call `flush()`.
         } catch (IOException e) {
             trace.error(e, "close");
         } finally {
