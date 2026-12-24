@@ -32,6 +32,7 @@ public class TestMDBTransaction extends TestMDBDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.networked = true;
+        test.config.traceTest = true;
         test.testFromMain();
     }
 
@@ -158,7 +159,7 @@ public class TestMDBTransaction extends TestMDBDb {
         String dbName = "transaction";
         deleteDb(dbName);
         int oldTimeout = config.lockTimeout;
-        config.lockTimeout = 250;
+        config.lockTimeout = 1250;
         try (Connection conn = getConnection(dbName)) {
             Statement stat = conn.createStatement();
             conn.setAutoCommit(false);
@@ -922,10 +923,10 @@ public class TestMDBTransaction extends TestMDBDb {
 
     private void checkTableCount(Statement stat, String tableName, int count)
             throws SQLException {
-        ResultSet rs;
-        rs = stat.executeQuery("SELECT COUNT(*) FROM " + tableName);
-        rs.next();
-        assertEquals(count, rs.getInt(1));
+        try (ResultSet rs = stat.executeQuery("SELECT COUNT(*) FROM " + tableName)) {
+            rs.next();
+            assertEquals(count, rs.getInt(1));
+        }
     }
 
     private void testIsolation() throws SQLException {

@@ -1163,7 +1163,7 @@ public final class Database implements DataHandler, CastDataProvider {
                 // although nobody going to notify us
                 // it is vital to give up lock on a database
                 wait(sleepMillis);
-            } catch (InterruptedException e1) {
+            } catch (InterruptedException ignore) {
                 // ignore
             }
         } while (System.nanoTime() - start <= timeoutNanos);

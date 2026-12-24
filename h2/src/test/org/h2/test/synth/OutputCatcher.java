@@ -15,8 +15,10 @@ import org.h2.util.IOUtils;
  * Catches the output of another process.
  */
 public class OutputCatcher extends Thread {
+
     private final InputStream in;
     private final LinkedList<String> list = new LinkedList<>();
+    private boolean closed;
 
     public OutputCatcher(InputStream in) {
         this.in = in;
@@ -32,7 +34,11 @@ public class OutputCatcher extends Thread {
         long start = System.nanoTime();
         while (true) {
             synchronized (list) {
-                if (list.size() > 0) {
+                if (list.isEmpty()) {
+                    if (this.closed) {
+                        return null;
+                    }
+                } else {
                     return list.removeFirst();
                 }
                 try {
@@ -77,11 +83,12 @@ public class OutputCatcher extends Thread {
             IOUtils.closeSilently(in);
         } finally {
             // just in case something goes wrong, make sure we store any partial output we got
-            if (buff.length() > 0) {
-                synchronized (list) {
+            synchronized (list) {
+                this.closed = true;
+                if (buff.length() > 0) {
                     list.add(buff.toString());
-                    list.notifyAll();
                 }
+                list.notifyAll();
             }
         }
     }

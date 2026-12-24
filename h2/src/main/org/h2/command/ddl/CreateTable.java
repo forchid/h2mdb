@@ -198,7 +198,7 @@ public class CreateTable extends CommandWithColumns {
             insert.prepare();
             insert.update();
         } finally {
-            session.endStatement();
+            session.endStatement(null);
         }
         if (flushSequences) {
             db.lockMeta(session);

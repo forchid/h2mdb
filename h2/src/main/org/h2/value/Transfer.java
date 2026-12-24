@@ -195,7 +195,9 @@ public final class Transfer {
     public void init() throws IOException {
         lock();
         try {
+            Socket socket = this.socket;
             if (socket != null) {
+                socket.setTcpNoDelay(true);
                 in = new DataInputStream(
                         new BufferedInputStream(
                                 socket.getInputStream(), Transfer.BUFFER_SIZE));

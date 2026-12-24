@@ -604,7 +604,7 @@ public class ConstraintReferential extends Constraint {
                         getShortDescription(null, null));
             }
         } finally {
-            session.endStatement();
+            session.endStatement(null);
         }
     }
 

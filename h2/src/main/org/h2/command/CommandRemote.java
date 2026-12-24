@@ -398,7 +398,9 @@ public class CommandRemote implements CommandInterface {
             session.traceOperation("COMMAND_CLOSE", id);
             for (Transfer transfer : transferList) {
                 try {
-                    transfer.writeInt(SessionRemote.COMMAND_CLOSE).writeInt(id);
+                    transfer.writeInt(SessionRemote.COMMAND_CLOSE)
+                            .writeInt(id)
+                            .flush();
                 } catch (IOException e) {
                     trace.error(e, "close");
                 }

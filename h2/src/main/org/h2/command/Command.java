@@ -241,7 +241,7 @@ public abstract class Command implements CommandInterface {
                 throw ex;
             } finally {
                 session.resetThreadLocalSession(oldSession);
-                session.endStatement();
+                session.endStatement(this);
                 if (callStop) {
                     stop(true);
                 }
@@ -359,7 +359,7 @@ public abstract class Command implements CommandInterface {
         } finally {
             session.resetThreadLocalSession(oldSession);
             try {
-                session.endStatement();
+                session.endStatement(this);
                 if (callStop) {
                     stop(commitIfAutoCommit);
                 }

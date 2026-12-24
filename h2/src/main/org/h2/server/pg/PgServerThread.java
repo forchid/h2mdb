@@ -133,6 +133,7 @@ public final class PgServerThread implements Runnable {
     public void run() {
         try {
             server.trace("Connect");
+            socket.setTcpNoDelay(true);
             InputStream ins = socket.getInputStream();
             out = socket.getOutputStream();
             dataInRaw = new DataInputStream(ins);

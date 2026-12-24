@@ -621,9 +621,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      */
     public Command prepareLocal(String sql) {
         if (isClosed()) {
-            throw DbException.get(ErrorCode.CONNECTION_BROKEN_1,
-                    "session closed");
+            throw DbException.get(ErrorCode.CONNECTION_BROKEN_1, "session closed");
         }
+
         Command command;
         if (queryCacheSize > 0) {
             if (queryCache == null) {
@@ -1416,14 +1416,23 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * executing the statement.
      *
      * @param command the command
+     * @param end whether end the command or not
      */
-    private void setCurrentCommand(Command command) {
-        State targetState = command == null ? State.SLEEP : State.RUNNING;
+    private void setCurrentCommand(Command command, boolean end) {
+        Command current = this.currentCommand;
+        State targetState = State.RUNNING;
+        if (end) {
+            if (current == command) {
+                targetState = State.SLEEP;
+            }
+        }
         transitionToState(targetState, true);
         if (isOpen()) {
-            currentCommand = command;
+            if (current == command || current == null) {
+                this.currentCommand = end ? null : command;
+            }
             commandStartOrEnd = Instant.now();
-            if (command != null) {
+            if (command != null && !end) {
                 if (queryTimeout > 0) {
                     cancelAtNs = Utils.currentNanoTimePlusMillis(queryTimeout);
                 }
@@ -1435,6 +1444,8 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                     nextValueFor.clear();
                 }
             }
+        } else if (targetState == State.RUNNING) {
+            throw DbException.get(ErrorCode.CONNECTION_BROKEN_1, "session closed");
         }
     }
 
@@ -1847,7 +1858,6 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * Start a new statement within a transaction.
      * @param command about to be started
      */
-    @SuppressWarnings("incomplete-switch")
     public void startStatementWithinTransaction(Command command) {
         Tx tx = getTransaction();
         if (tx != null) {
@@ -1891,7 +1901,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         }
         startStatement = -1;
         if (command != null) {
-            setCurrentCommand(command);
+            setCurrentCommand(command, false);
         }
     }
 
@@ -1920,9 +1930,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     /**
      * Mark the statement as completed. This also close all temporary result
      * set, and deletes all temporary files held by the result sets.
+     *
+     * @param command the ended command, or null if no
      */
-    public void endStatement() {
-        setCurrentCommand(null);
+    public void endStatement(Command command) {
+        setCurrentCommand(command, true);
         Tx tx = this.transaction;
         if (tx != null) {
             tx.markStatementEnd();
@@ -2336,6 +2348,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         }
     }
 
+    /**
+     * Whether the session only supports single-writer transaction or not.
+     *
+     * @return true if the session not support multi-writer transaction.
+     */
     public boolean isSingleWriter() {
         Database db = getDatabase();
         return db.isSingleWriter();

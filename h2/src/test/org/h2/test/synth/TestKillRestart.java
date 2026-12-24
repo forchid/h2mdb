@@ -16,6 +16,8 @@ import java.sql.Statement;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+
+import org.h2.test.TestBase;
 import org.h2.test.TestDb;
 import org.h2.test.utils.SelfDestructor;
 
@@ -24,6 +26,112 @@ import org.h2.test.utils.SelfDestructor;
  * executes random statements.
  */
 public class TestKillRestart extends TestDb {
+
+    /**
+     * This method is called when executing this application from the command
+     * line.
+     *
+     * @param args the command line parameters
+     */
+    public static void main(String... args) throws Exception {
+        if (!"true".equals(System.getenv("subprocess"))) {
+            TestBase.createCaller().init().testFromMain();
+            return;
+        }
+
+        SelfDestructor.startCountdown(60);
+        String driver = "org.h2.Driver";
+        String url = "jdbc:h2:mem:test", user = "sa", password = "sa";
+        for (int i = 0; i < args.length; i++) {
+            if ("-url".equals(args[i])) {
+                url = args[++i];
+            } else if ("-driver".equals(args[i])) {
+                driver = args[++i];
+            } else if ("-user".equals(args[i])) {
+                user = args[++i];
+            } else if ("-password".equals(args[i])) {
+                password = args[++i];
+            }
+        }
+        System.out.println("#Started; driver: " + driver + " url: " + url +
+                " user: " + user + " password: " + password);
+        try {
+            Class.forName(driver);
+            System.out.println("#Opening...");
+            Connection conn = DriverManager.getConnection(url, user, password);
+            Statement stat = conn.createStatement();
+            stat.execute("CREATE TABLE IF NOT EXISTS TEST" +
+                    "(ID IDENTITY, NAME VARCHAR)");
+            stat.execute("CREATE TABLE IF NOT EXISTS TEST2" +
+                    "(ID IDENTITY, NAME VARCHAR)");
+            ResultSet rs = stat.executeQuery("SELECT * FROM TEST");
+            while (rs.next()) {
+                rs.getLong("ID");
+                rs.getString("NAME");
+            }
+            rs = stat.executeQuery("SELECT * FROM TEST2");
+            while (rs.next()) {
+                rs.getLong("ID");
+                rs.getString("NAME");
+            }
+            stat.execute("DROP ALL OBJECTS DELETE FILES");
+            System.out.println("#Closing with delete...");
+            conn.close();
+            System.out.println("#Starting...");
+            conn = DriverManager.getConnection(url, user, password);
+            stat = conn.createStatement();
+            stat.execute("DROP ALL OBJECTS");
+            stat.execute("CREATE TABLE TEST(ID IDENTITY, NAME VARCHAR)");
+            stat.execute("CREATE TABLE TEST2(ID IDENTITY, NAME VARCHAR)");
+            stat.execute("CREATE TABLE TEST_META(ID INT)");
+            PreparedStatement prep = conn.prepareStatement(
+                    "INSERT INTO TEST(NAME) VALUES(?)");
+            PreparedStatement prep2 = conn.prepareStatement(
+                    "INSERT INTO TEST2(NAME) VALUES(?)");
+            Random r = new Random(0);
+//            Runnable stopper = new Runnable() {
+//                public void run() {
+//                    try {
+//                        Thread.sleep(500);
+//                    } catch (InterruptedException e) {
+//                    }
+//                    System.out.println("#Halt...");
+//                    Runtime.getRuntime().halt(0);
+//                }
+//            };
+//            new Thread(stopper).start();
+            for (int i = 0; i < 2000; i++) {
+                if (i == 100) {
+                    System.out.println("#Running...");
+                }
+                if (r.nextInt(100) < 10) {
+                    conn.createStatement().execute(
+                            "ALTER TABLE TEST_META " +
+                                    "ALTER COLUMN ID INT DEFAULT 10");
+                }
+                if (r.nextBoolean()) {
+                    if (r.nextBoolean()) {
+                        prep.setString(1, new String(new char[r.nextInt(30) * 10]));
+                        prep.execute();
+                    } else {
+                        prep2.setString(1, new String(new char[r.nextInt(30) * 10]));
+                        prep2.execute();
+                    }
+                } else {
+                    if (r.nextBoolean()) {
+                        conn.createStatement().execute(
+                                "UPDATE TEST SET NAME = NULL");
+                    } else {
+                        conn.createStatement().execute(
+                                "UPDATE TEST2 SET NAME = NULL");
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            e.printStackTrace(System.out);
+            System.out.println("#Fail: " + e);
+        }
+    }
 
     @Override
     public boolean isEnabled() {
@@ -49,9 +157,13 @@ public class TestKillRestart extends TestDb {
                 getClass().getName(), "-url", url, "-user", user,
                 "-password", password };
 
-        int len = getSize(2, 15);
+        int len = getSize(3, 15);
         for (int i = 0; i < len; i++) {
-            Process p = new ProcessBuilder().redirectErrorStream(true).command(procDef).start();
+            ProcessBuilder builder = new ProcessBuilder()
+                    .redirectErrorStream(true)
+                    .command(procDef);
+            builder.environment().put("subprocess", "true");
+            Process p = builder.start();
             InputStream in = p.getInputStream();
             OutputCatcher catcher = new OutputCatcher(in);
             catcher.start();
@@ -127,107 +239,6 @@ public class TestKillRestart extends TestDb {
             pid = -1;
         }
         return pid;
-    }
-
-    /**
-     * This method is called when executing this application from the command
-     * line.
-     *
-     * @param args the command line parameters
-     */
-    public static void main(String... args) {
-        SelfDestructor.startCountdown(60);
-        String driver = "org.h2.Driver";
-        String url = "jdbc:h2:mem:test", user = "sa", password = "sa";
-        for (int i = 0; i < args.length; i++) {
-            if ("-url".equals(args[i])) {
-                url = args[++i];
-            } else if ("-driver".equals(args[i])) {
-                driver = args[++i];
-            } else if ("-user".equals(args[i])) {
-                user = args[++i];
-            } else if ("-password".equals(args[i])) {
-                password = args[++i];
-            }
-        }
-        System.out.println("#Started; driver: " + driver + " url: " + url +
-                " user: " + user + " password: " + password);
-        try {
-            Class.forName(driver);
-            System.out.println("#Opening...");
-            Connection conn = DriverManager.getConnection(url, user, password);
-            Statement stat = conn.createStatement();
-            stat.execute("CREATE TABLE IF NOT EXISTS TEST" +
-                    "(ID IDENTITY, NAME VARCHAR)");
-            stat.execute("CREATE TABLE IF NOT EXISTS TEST2" +
-                    "(ID IDENTITY, NAME VARCHAR)");
-            ResultSet rs = stat.executeQuery("SELECT * FROM TEST");
-            while (rs.next()) {
-                rs.getLong("ID");
-                rs.getString("NAME");
-            }
-            rs = stat.executeQuery("SELECT * FROM TEST2");
-            while (rs.next()) {
-                rs.getLong("ID");
-                rs.getString("NAME");
-            }
-            stat.execute("DROP ALL OBJECTS DELETE FILES");
-            System.out.println("#Closing with delete...");
-            conn.close();
-            System.out.println("#Starting...");
-            conn = DriverManager.getConnection(url, user, password);
-            stat = conn.createStatement();
-            stat.execute("DROP ALL OBJECTS");
-            stat.execute("CREATE TABLE TEST(ID IDENTITY, NAME VARCHAR)");
-            stat.execute("CREATE TABLE TEST2(ID IDENTITY, NAME VARCHAR)");
-            stat.execute("CREATE TABLE TEST_META(ID INT)");
-            PreparedStatement prep = conn.prepareStatement(
-                    "INSERT INTO TEST(NAME) VALUES(?)");
-            PreparedStatement prep2 = conn.prepareStatement(
-                    "INSERT INTO TEST2(NAME) VALUES(?)");
-            Random r = new Random(0);
-//            Runnable stopper = new Runnable() {
-//                public void run() {
-//                    try {
-//                        Thread.sleep(500);
-//                    } catch (InterruptedException e) {
-//                    }
-//                    System.out.println("#Halt...");
-//                    Runtime.getRuntime().halt(0);
-//                }
-//            };
-//            new Thread(stopper).start();
-            for (int i = 0; i < 2000; i++) {
-                if (i == 100) {
-                    System.out.println("#Running...");
-                }
-                if (r.nextInt(100) < 10) {
-                    conn.createStatement().execute(
-                            "ALTER TABLE TEST_META " +
-                            "ALTER COLUMN ID INT DEFAULT 10");
-                }
-                if (r.nextBoolean()) {
-                    if (r.nextBoolean()) {
-                        prep.setString(1, new String(new char[r.nextInt(30) * 10]));
-                        prep.execute();
-                    } else {
-                        prep2.setString(1, new String(new char[r.nextInt(30) * 10]));
-                        prep2.execute();
-                    }
-                } else {
-                    if (r.nextBoolean()) {
-                        conn.createStatement().execute(
-                                "UPDATE TEST SET NAME = NULL");
-                    } else {
-                        conn.createStatement().execute(
-                                "UPDATE TEST2 SET NAME = NULL");
-                    }
-                }
-            }
-        } catch (Throwable e) {
-            e.printStackTrace(System.out);
-            System.out.println("#Fail: " + e.toString());
-        }
     }
 
 }
