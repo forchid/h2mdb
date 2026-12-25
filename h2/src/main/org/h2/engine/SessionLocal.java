@@ -60,8 +60,6 @@ import org.h2.value.VersionedValue;
 import org.h2.value.lob.LobData;
 import org.h2.value.lob.LobDataDatabase;
 import org.h2.value.lob.LobDataInMemory;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * A session represents an embedded database connection. When using the server
@@ -69,8 +67,6 @@ import org.slf4j.LoggerFactory;
  * SessionRemote object on the client side.
  */
 public final class SessionLocal extends Session implements RollbackListener, Comparator<Value> {
-
-    private static final Logger log = LoggerFactory.getLogger(SessionLocal.class);
 
     public enum State { INIT, RUNNING, BLOCKED, SLEEP, THROTTLED, SUSPENDED, CLOSED }
 
