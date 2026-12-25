@@ -148,6 +148,7 @@ public final class Transaction implements Tx {
      */
     final IsolationLevel isolationLevel;
 
+    private long refCount;
 
     Transaction(TransactionStore store, int transactionId, long sequenceNum, int status,
                 String name, long logId, int timeoutMillis, int ownerId,
@@ -465,6 +466,21 @@ public final class Transaction implements Tx {
             transactionMaps.put(id, transactionMap);
         }
         return transactionMap;
+    }
+
+    @Override
+    public long refCount() {
+        return this.refCount;
+    }
+
+    @Override
+    public void incRefCount() {
+        this.refCount++;
+    }
+
+    @Override
+    public long decRefCount() {
+        return --this.refCount;
     }
 
     /**

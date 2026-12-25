@@ -38,6 +38,7 @@ public class TestMDBIndex extends TestMDBDb {
         TestBase test = TestBase.createCaller().init();
         test.config.diskResult = true;
         test.config.traceTest = false;
+        test.config.memory = false;
         test.config.networked = true;
         test.config.lazy = true;
         test.testFromMain();

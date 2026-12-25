@@ -277,7 +277,7 @@ public class MDBSession implements AutoCloseable {
         try {
             checkNotClosed();
             boolean failed = true;
-            boolean isNew = tryAcquireResources(xlock);
+            boolean isNew = xlock && tryAcquireWrite();
             try {
                 CompletableFuture<Void> f = runAsync(
                         () -> {
@@ -294,7 +294,7 @@ public class MDBSession implements AutoCloseable {
                 failed = false;
                 f.join();
                 if (res.shouldRel) {
-                    tryReleaseResources(xlock);
+                    releaseWrite();
                 }
                 return res.result;
             } catch (CompletionException e) {
@@ -307,7 +307,7 @@ public class MDBSession implements AutoCloseable {
                 }
             } finally {
                 if (isNew && failed) {
-                    tryReleaseResources(xlock);
+                    releaseWrite();
                 }
             }
         } finally {
@@ -337,7 +337,7 @@ public class MDBSession implements AutoCloseable {
 
             checkNotClosed();
             boolean failed = true;
-            boolean isNew = tryAcquireResources(xlock);
+            boolean isNew = xlock && tryAcquireWrite();
             try {
                 CompletableFuture<Boolean> f = supplyAsync(
                         () -> {
@@ -355,7 +355,9 @@ public class MDBSession implements AutoCloseable {
                         this.executor);
                 failed = false;
                 boolean shouldRel = f.join();
-                if (shouldRel) tryReleaseResources(xlock);
+                if (shouldRel) {
+                    releaseWrite();
+                }
                 if (close) close();
             } catch (CompletionException e) {
                 Throwable cause = e.getCause();
@@ -367,7 +369,7 @@ public class MDBSession implements AutoCloseable {
                 }
             } finally {
                 if (isNew && failed) {
-                    tryReleaseResources(xlock);
+                    releaseWrite();
                 }
             }
         } finally {
@@ -379,18 +381,12 @@ public class MDBSession implements AutoCloseable {
         return this.store.writeSem.isWriter();
     }
 
-    private boolean tryAcquireResources(boolean xlock) {
-        boolean isNew = false;
-        if (xlock) {
-            isNew = this.store.writeSem.acquire(this, this.lockTimeout);
-        }
-        return isNew;
+    private boolean tryAcquireWrite() {
+        return this.store.writeSem.acquire(this, this.lockTimeout);
     }
 
-    private void tryReleaseResources(boolean xlock) {
-        if (xlock) {
-            this.store.writeSem.release(this);
-        }
+    private void releaseWrite() {
+        this.store.writeSem.release(this);
     }
 
     private void prepare(boolean xlock) {

@@ -40,7 +40,13 @@ public class SmallMap {
      */
     public int addObject(int id, Object o) {
         if (map.size() > maxElements * 2) {
-            map.keySet().removeIf(k -> k + maxElements < lastId);
+            map.keySet().removeIf(k -> {
+                boolean rm = k + this.maxElements < this.lastId;
+                if (rm) {
+                    IOUtils.closeSilently(this.map.get(k));
+                }
+                return rm;
+            });
         }
         if (id > lastId) {
             lastId = id;

@@ -29,6 +29,7 @@ import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
 import org.h2.mvstore.db.MVIndex;
 import org.h2.mvstore.db.MVTable;
+import org.h2.result.ResultInterface;
 import org.h2.result.Row;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
@@ -59,6 +60,8 @@ import org.h2.value.VersionedValue;
 import org.h2.value.lob.LobData;
 import org.h2.value.lob.LobDataDatabase;
 import org.h2.value.lob.LobDataInMemory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A session represents an embedded database connection. When using the server
@@ -66,6 +69,8 @@ import org.h2.value.lob.LobDataInMemory;
  * SessionRemote object on the client side.
  */
 public final class SessionLocal extends Session implements RollbackListener, Comparator<Value> {
+
+    private static final Logger log = LoggerFactory.getLogger(SessionLocal.class);
 
     public enum State { INIT, RUNNING, BLOCKED, SLEEP, THROTTLED, SUSPENDED, CLOSED }
 
@@ -650,7 +655,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 // opening a map need to be committed into the shared maps.
                 // So here need to commit the tx to release lock if it is existing.
                 Tx tx = this.transaction;
-                if (tx != null && !tx.hasChanges()) {
+                if (tx != null && tx.refCount() <= 0 && !tx.hasChanges()) {
                     command.stop(true);
                 }
             }
@@ -1496,6 +1501,58 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         return currentCommand;
     }
 
+    public boolean finishTransactionIfNonTransactional(Command cmd) {
+        if (cmd.isTransactional()) {
+            return false;
+        }
+
+        boolean autoCommit = getAutoCommit();
+        finishTransaction(true);
+        if (!autoCommit && getAutoCommit()) {
+            begin();
+        }
+        return true;
+    }
+
+    public void tryFinishTransactionWhenStop(Command cmd, boolean commitIfAutoCommit) {
+        if (isOpen() && !finishTransactionIfNonTransactional(cmd) && commitIfAutoCommit) {
+            tryFinishTransactionWhenAutoCommit();
+        }
+    }
+
+    public void tryFinishTransactionWhenClose(ResultInterface result) {
+        if (!result.isLazy() || result.isClosed() || !isOpen()) {
+            return;
+        }
+
+        lock();
+        try {
+            tryFinishTransactionWhenAutoCommit();
+        } finally {
+            unlock();
+        }
+    }
+
+    private void tryFinishTransactionWhenAutoCommit() {
+        Tx tx = this.transaction;
+        if (tx == null) {
+            return;
+        }
+
+        long refCount = tx.decRefCount();
+        if (this.autoCommit && (!isSingleWriter() || refCount <= 0)) {
+            finishTransaction(false);
+        }
+    }
+
+    private void finishTransaction(boolean ddl) {
+        if (isTransactionAborted()) {
+            rollback();
+        } else {
+            commit(ddl);
+        }
+    }
+
     public ValueTimestampTimeZone getCommandStartOrEnd() {
         return DateTimeUtils.currentTimestamp(timeZone, commandStartOrEnd);
     }
@@ -1898,6 +1955,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             }
             statementModificationDataId = database.getModificationDataId();
             tx.markStatementStart(maps);
+            tx.incRefCount();
         }
         startStatement = -1;
         if (command != null) {
@@ -1931,7 +1989,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * Mark the statement as completed. This also close all temporary result
      * set, and deletes all temporary files held by the result sets.
      *
-     * @param command the ended command, or null if no
+     * @param command the ended command, or null if no the command
      */
     public void endStatement(Command command) {
         setCurrentCommand(command, true);

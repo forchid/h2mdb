@@ -65,6 +65,21 @@ public interface Tx {
     }
 
     /**
+     * Get the ref count. Incrementing the count before a statement starts, and
+     * decrementing the count after a statement ends. Finishing (commit or rollback)
+     * the tx in autocommit mode after executing transactional statements when
+     * the count reaches to 0. Specially this is designed in MDB tx engine for
+     * lazy queries executions such as nested lazy queries.
+     *
+     * @return the ref count
+     */
+    long refCount();
+
+    void incRefCount();
+
+    long decRefCount();
+
+    /**
      * Prepare the transaction. Afterward, the transaction can only be
      * committed or completely rolled back.
      */

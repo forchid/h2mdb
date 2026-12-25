@@ -158,19 +158,7 @@ public abstract class Command implements CommandInterface {
 
     @Override
     public void stop(boolean commitIfAutoCommit) {
-        SessionLocal s = this.session;
-        if (s.isOpen()) {
-            finishIfNonTransactional();
-            if (commitIfAutoCommit && isTransactional() && s.getAutoCommit()) {
-                if (!s.isSingleWriter() || s.getCurrentCommand() == null) {
-                    if (s.isTransactionAborted()) {
-                        s.rollback();
-                    } else {
-                        s.commit(false);
-                    }
-                }
-            }
-        }
+        this.session.tryFinishTransactionWhenStop(this, commitIfAutoCommit);
         if (trace.isInfoEnabled() && startTimeNanos != 0L) {
             long timeMillis = (System.nanoTime() - startTimeNanos) / 1_000_000L;
             if (timeMillis > Constants.SLOW_QUERY_LIMIT_MS) {
@@ -308,9 +296,10 @@ public abstract class Command implements CommandInterface {
         long start = 0;
         boolean callStop = true;
         Database database = getDatabase();
-        finishIfNonTransactional();
-        SessionLocal.Savepoint savepoint = this.session.trySetSavepoint();
-        this.session.startStatementWithinTransaction(this);
+        SessionLocal session = this.session;
+        session.finishTransactionIfNonTransactional(this);
+        SessionLocal.Savepoint savepoint = session.trySetSavepoint();
+        session.startStatementWithinTransaction(this);
         DbException ex = null;
         Session oldSession = session.setThreadLocalSession();
         try {
@@ -323,22 +312,22 @@ public abstract class Command implements CommandInterface {
                     SQLException se = e.getSQLException();
                     // cannot retry some commands
                     if (!isRetryable() || se instanceof SQLNonTransientException) {
-                        this.session.markTransactionAborted();
+                        session.markTransactionAborted();
                         throw e;
                     }
                     start = filterConcurrentUpdate(e, start);
                 } catch (OutOfMemoryError e) {
-                    this.session.markTransactionAborted();
+                    session.markTransactionAborted();
                     callStop = false;
                     database.shutdownImmediately();
                     throw DbException.convert(e);
                 } catch (Throwable e) {
-                    this.session.markTransactionAborted();
+                    session.markTransactionAborted();
                     throw DbException.convert(e);
                 }
             }
         } catch (DbException e) {
-            this.session.markTransactionAborted();
+            session.markTransactionAborted();
             DbException de = e.addSQL(sql);
             SQLException s = de.getSQLException();
             database.exceptionThrown(s, sql);
@@ -392,24 +381,10 @@ public abstract class Command implements CommandInterface {
         }
     }
 
-    private void finishIfNonTransactional() {
-        if (!isTransactional()) {
-            SessionLocal s = this.session;
-            boolean autoCommit = s.getAutoCommit();
-            if (s.isTransactionAborted()) {
-                s.rollback();
-            } else {
-                s.commit(true);
-            }
-            if (!autoCommit && s.getAutoCommit()) {
-                s.begin();
-            }
-        }
-    }
-
     private long filterConcurrentUpdate(DbException e, long start) {
         int errorCode = e.getErrorCode();
-        if (errorCode != ErrorCode.CONCURRENT_UPDATE_1 && errorCode != ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX
+        if (errorCode != ErrorCode.CONCURRENT_UPDATE_1
+                && errorCode != ErrorCode.ROW_NOT_FOUND_IN_PRIMARY_INDEX
                 && errorCode != ErrorCode.ROW_NOT_FOUND_WHEN_DELETING_1) {
             throw e;
         }

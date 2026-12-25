@@ -20,6 +20,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
@@ -86,7 +87,8 @@ public class FullTextLucene extends FullText {
         Lookup lookup = MethodHandles.lookup();
         MethodHandle totalHitsValue;
         try {
-            totalHitsValue = lookup.findVirtual(TotalHits.class, "value", MethodType.methodType(long.class));
+            MethodType longType = MethodType.methodType(long.class);
+            totalHitsValue = lookup.findVirtual(TotalHits.class, "value", longType);
         } catch (Exception e) {
             try {
                 totalHitsValue = lookup.findGetter(TotalHits.class, "value", long.class);
@@ -193,11 +195,20 @@ public class FullTextLucene extends FullText {
         init(conn);
         removeAllTriggers(conn, TRIGGER_PREFIX);
         removeIndexFiles(conn);
-        Statement stat = conn.createStatement();
-        ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".INDEXES");
-        while (rs.next()) {
-            String schema = rs.getString("SCHEMA");
-            String table = rs.getString("TABLE");
+        // Create trigger and indexing.
+        List<String[]> tables = new ArrayList<>();
+        String sql = "SELECT * FROM " + SCHEMA + ".INDEXES";
+        try (Statement stat = conn.createStatement();
+             ResultSet rs = stat.executeQuery(sql)) {
+            while (rs.next()) {
+                String schema = rs.getString("SCHEMA");
+                String table = rs.getString("TABLE");
+                tables.add(new String[] { schema, table });
+            }
+        }
+        for (String[] item: tables) {
+            String schema = item[0];
+            String table = item[1];
             createTrigger(conn, schema, table);
             indexExistingRows(conn, schema, table);
         }
@@ -375,14 +386,15 @@ public class FullTextLucene extends FullText {
         existing.init(conn, schema, null, table, false, Trigger.INSERT);
         String sql = "SELECT * FROM " + StringUtils.quoteIdentifier(schema)
                 + "." + StringUtils.quoteIdentifier(table);
-        ResultSet rs = conn.createStatement().executeQuery(sql);
-        int columnCount = rs.getMetaData().getColumnCount();
-        while (rs.next()) {
-            Object[] row = new Object[columnCount];
-            for (int i = 0; i < columnCount; i++) {
-                row[i] = rs.getObject(i + 1);
+        try (ResultSet rs = conn.createStatement().executeQuery(sql)) {
+            int columnCount = rs.getMetaData().getColumnCount();
+            while (rs.next()) {
+                Object[] row = new Object[columnCount];
+                for (int i = 0; i < columnCount; i++) {
+                    row[i] = rs.getObject(i + 1);
+                }
+                existing.insert(row, false);
             }
-            existing.insert(row, false);
         }
         existing.commitIndex();
     }
@@ -533,30 +545,33 @@ public class FullTextLucene extends FullText {
             this.indexPath = getIndexPath(conn);
             this.indexAccess = getIndexAccess(conn);
             ArrayList<String> keyList = Utils.newSmallArrayList();
+            ArrayList<String> columnList = Utils.newSmallArrayList();
             DatabaseMetaData meta = conn.getMetaData();
-            ResultSet rs = meta.getColumns(null,
+            try (ResultSet rs = meta.getColumns(null,
                     StringUtils.escapeMetaDataPattern(schemaName),
                     StringUtils.escapeMetaDataPattern(tableName),
-                    null);
-            ArrayList<String> columnList = Utils.newSmallArrayList();
-            while (rs.next()) {
-                columnList.add(rs.getString("COLUMN_NAME"));
+                    null)) {
+                while (rs.next()) {
+                    columnList.add(rs.getString("COLUMN_NAME"));
+                }
             }
             columnTypes = new int[columnList.size()];
             columns = columnList.toArray(new String[0]);
-            rs = meta.getColumns(null,
+            try (ResultSet rs = meta.getColumns(null,
                     StringUtils.escapeMetaDataPattern(schemaName),
                     StringUtils.escapeMetaDataPattern(tableName),
-                    null);
-            for (int i = 0; rs.next(); i++) {
-                columnTypes[i] = rs.getInt("DATA_TYPE");
+                    null)) {
+                for (int i = 0; rs.next(); i++) {
+                    columnTypes[i] = rs.getInt("DATA_TYPE");
+                }
             }
             if (keyList.isEmpty()) {
-                rs = meta.getPrimaryKeys(null,
+                try (ResultSet rs = meta.getPrimaryKeys(null,
                         StringUtils.escapeMetaDataPattern(schemaName),
-                        tableName);
-                while (rs.next()) {
-                    keyList.add(rs.getString("COLUMN_NAME"));
+                        tableName)) {
+                    while (rs.next()) {
+                        keyList.add(rs.getString("COLUMN_NAME"));
+                    }
                 }
             }
             if (keyList.isEmpty()) {
@@ -568,12 +583,13 @@ public class FullTextLucene extends FullText {
                     + ".INDEXES WHERE SCHEMA=? AND `TABLE`=?");
             prep.setString(1, schemaName);
             prep.setString(2, tableName);
-            rs = prep.executeQuery();
-            if (rs.next()) {
-                String cols = rs.getString(1);
-                if (cols != null) {
-                    Collections.addAll(indexList,
-                            StringUtils.arraySplit(cols, ',', true));
+            try (ResultSet rs = prep.executeQuery()) {
+                if (rs.next()) {
+                    String cols = rs.getString(1);
+                    if (cols != null) {
+                        Collections.addAll(indexList,
+                                StringUtils.arraySplit(cols, ',', true));
+                    }
                 }
             }
             if (indexList.isEmpty()) {

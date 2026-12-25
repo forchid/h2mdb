@@ -16,13 +16,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Set;
-import java.util.StringTokenizer;
+import java.util.HashSet;
 import java.util.UUID;
+import java.util.StringTokenizer;
 
 import org.h2.api.Trigger;
 import org.h2.command.Parser;
@@ -132,27 +133,29 @@ public class FullText {
         stat.execute("CREATE ALIAS IF NOT EXISTS FT_REINDEX FOR '" + className + ".reindex'");
         stat.execute("CREATE ALIAS IF NOT EXISTS FT_DROP_ALL FOR '" + className + ".dropAll'");
         FullTextSettings setting = FullTextSettings.getInstance(conn);
-        ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA +
-                ".IGNORELIST");
-        while (rs.next()) {
-            String commaSeparatedList = rs.getString(1);
-            setIgnoreList(setting, commaSeparatedList);
-        }
-        rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".SETTINGS");
-        while (rs.next()) {
-            String key = rs.getString(1);
-            if ("whitespaceChars".equals(key)) {
-                String value = rs.getString(2);
-                setting.setWhitespaceChars(value);
+        try (ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".IGNORELIST")) {
+            while (rs.next()) {
+                String commaSeparatedList = rs.getString(1);
+                setIgnoreList(setting, commaSeparatedList);
             }
         }
-        rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".WORDS");
-        while (rs.next()) {
-            String word = rs.getString("NAME");
-            int id = rs.getInt("ID");
-            word = setting.convertWord(word);
-            if (word != null) {
-                setting.addWord(word, id);
+        try (ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".SETTINGS")) {
+            while (rs.next()) {
+                String key = rs.getString(1);
+                if ("whitespaceChars".equals(key)) {
+                    String value = rs.getString(2);
+                    setting.setWhitespaceChars(value);
+                }
+            }
+        }
+        try (ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".WORDS")) {
+            while (rs.next()) {
+                String word = rs.getString("NAME");
+                int id = rs.getInt("ID");
+                word = setting.convertWord(word);
+                if (word != null) {
+                    setting.addWord(word, id);
+                }
             }
         }
         setting.setInitialized(true);
@@ -193,16 +196,27 @@ public class FullText {
         removeAllTriggers(conn, TRIGGER_PREFIX);
         FullTextSettings setting = FullTextSettings.getInstance(conn);
         setting.clearWordList();
-        Statement stat = conn.createStatement();
-        stat.execute("TRUNCATE TABLE " + SCHEMA + ".WORDS");
-        stat.execute("TRUNCATE TABLE " + SCHEMA + ".ROWS");
-        stat.execute("TRUNCATE TABLE " + SCHEMA + ".MAP");
-        ResultSet rs = stat.executeQuery("SELECT * FROM " + SCHEMA + ".INDEXES");
-        while (rs.next()) {
-            String schema = rs.getString("SCHEMA");
-            String table = rs.getString("TABLE");
-            createTrigger(conn, schema, table);
-            indexExistingRows(conn, schema, table);
+        try (Statement stat = conn.createStatement()) {
+            stat.execute("TRUNCATE TABLE " + SCHEMA + ".WORDS");
+            stat.execute("TRUNCATE TABLE " + SCHEMA + ".ROWS");
+            stat.execute("TRUNCATE TABLE " + SCHEMA + ".MAP");
+
+            // Create trigger and indexing.
+            List<String[]> tables = new ArrayList<>();
+            String sql = "SELECT * FROM " + SCHEMA + ".INDEXES";
+            try (ResultSet rs = stat.executeQuery(sql)) {
+                while (rs.next()) {
+                    String schema = rs.getString("SCHEMA");
+                    String table = rs.getString("TABLE");
+                    tables.add(new String[]{schema, table});
+                }
+            }
+            for (String[] item : tables) {
+                String schema = item[0];
+                String table = item[1];
+                createTrigger(conn, schema, table);
+                indexExistingRows(conn, schema, table);
+            }
         }
     }
 
@@ -222,13 +236,15 @@ public class FullText {
                 + ".INDEXES WHERE SCHEMA=? AND `TABLE`=?");
         prep.setString(1, schema);
         prep.setString(2, table);
-        ResultSet rs = prep.executeQuery();
-        if (!rs.next()) {
-            return;
+        int indexId;
+        try (ResultSet rs = prep.executeQuery()) {
+            if (rs.next()) {
+                indexId = rs.getInt(1);
+            } else {
+                return;
+            }
         }
-        int indexId = rs.getInt(1);
-        prep = conn.prepareStatement("DELETE FROM " + SCHEMA
-                + ".INDEXES WHERE ID=?");
+        prep = conn.prepareStatement("DELETE FROM " + SCHEMA + ".INDEXES WHERE ID=?");
         prep.setInt(1, indexId);
         prep.execute();
         createOrDropTrigger(conn, schema, table, false);
@@ -549,16 +565,17 @@ public class FullText {
     protected static void removeAllTriggers(Connection conn, String prefix)
             throws SQLException {
         Statement stat = conn.createStatement();
-        ResultSet rs = stat.executeQuery(
-                "SELECT DISTINCT TRIGGER_SCHEMA, TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS");
-        Statement stat2 = conn.createStatement();
-        while (rs.next()) {
-            String schema = rs.getString("TRIGGER_SCHEMA");
-            String name = rs.getString("TRIGGER_NAME");
-            if (name.startsWith(prefix)) {
-                name = StringUtils.quoteIdentifier(schema) + "." +
-                        StringUtils.quoteIdentifier(name);
-                stat2.execute("DROP TRIGGER " + name);
+        String sql = "SELECT DISTINCT TRIGGER_SCHEMA, TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS";
+        try (ResultSet rs = stat.executeQuery(sql)) {
+            Statement stat2 = conn.createStatement();
+            while (rs.next()) {
+                String schema = rs.getString("TRIGGER_SCHEMA");
+                String name = rs.getString("TRIGGER_NAME");
+                if (name.startsWith(prefix)) {
+                    name = StringUtils.quoteIdentifier(schema) + "." +
+                            StringUtils.quoteIdentifier(name);
+                    stat2.execute("DROP TRIGGER " + name);
+                }
             }
         }
     }
@@ -629,11 +646,12 @@ public class FullText {
                 continue;
             }
             prepSelectMapByWordId.setInt(1, wId);
-            ResultSet rs = prepSelectMapByWordId.executeQuery();
-            while (rs.next()) {
-                Integer rId = rs.getInt(1);
-                if (lastRowIds == null || lastRowIds.contains(rId)) {
-                    rIds.add(rId);
+            try (ResultSet rs = prepSelectMapByWordId.executeQuery()) {
+                while (rs.next()) {
+                    Integer rId = rs.getInt(1);
+                    if (lastRowIds == null || lastRowIds.contains(rId)) {
+                        rIds.add(rId);
+                    }
                 }
             }
         }
@@ -644,33 +662,34 @@ public class FullText {
         int rowCount = 0;
         for (int rowId : rIds) {
             prepSelectRowById.setInt(1, rowId);
-            ResultSet rs = prepSelectRowById.executeQuery();
-            if (!rs.next()) {
-                continue;
-            }
-            if (offset > 0) {
-                offset--;
-            } else {
-                String key = rs.getString(1);
-                int indexId = rs.getInt(2);
-                IndexInfo index = setting.getIndexInfo(indexId);
-                if (data) {
-                    String[][] columnData = parseKey(conn, key);
-                    result.addRow(
-                            index.schema,
-                            index.table,
-                            columnData[0],
-                            columnData[1],
-                            1.0);
-                } else {
-                    String query = StringUtils.quoteIdentifier(index.schema) +
-                        "." + StringUtils.quoteIdentifier(index.table) +
-                        " WHERE " + key;
-                    result.addRow(query, 1.0);
+            try (ResultSet rs = prepSelectRowById.executeQuery()) {
+                if (!rs.next()) {
+                    continue;
                 }
-                rowCount++;
-                if (limit > 0 && rowCount >= limit) {
-                    break;
+                if (offset > 0) {
+                    offset--;
+                } else {
+                    String key = rs.getString(1);
+                    int indexId = rs.getInt(2);
+                    IndexInfo index = setting.getIndexInfo(indexId);
+                    if (data) {
+                        String[][] columnData = parseKey(conn, key);
+                        result.addRow(
+                                index.schema,
+                                index.table,
+                                columnData[0],
+                                columnData[1],
+                                1.0);
+                    } else {
+                        String query = StringUtils.quoteIdentifier(index.schema) +
+                                "." + StringUtils.quoteIdentifier(index.table) +
+                                " WHERE " + key;
+                        result.addRow(query, 1.0);
+                    }
+                    rowCount++;
+                    if (limit > 0 && rowCount >= limit) {
+                        break;
+                    }
                 }
             }
         }
@@ -804,14 +823,15 @@ public class FullText {
         existing.init(conn, schema, null, table, false, Trigger.INSERT);
         String sql = "SELECT * FROM " + StringUtils.quoteIdentifier(schema)
                 + "." + StringUtils.quoteIdentifier(table);
-        ResultSet rs = conn.createStatement().executeQuery(sql);
-        int columnCount = rs.getMetaData().getColumnCount();
-        while (rs.next()) {
-            Object[] row = new Object[columnCount];
-            for (int i = 0; i < columnCount; i++) {
-                row[i] = rs.getObject(i + 1);
+        try (ResultSet rs = conn.createStatement().executeQuery(sql)) {
+            int columnCount = rs.getMetaData().getColumnCount();
+            while (rs.next()) {
+                Object[] row = new Object[columnCount];
+                for (int i = 0; i < columnCount; i++) {
+                    row[i] = rs.getObject(i + 1);
+                }
+                existing.fire(conn, null, row);
             }
-            existing.fire(conn, null, row);
         }
     }
 
@@ -900,33 +920,37 @@ public class FullText {
                 FullText.init(conn);
             }
             ArrayList<String> keyList = Utils.newSmallArrayList();
+            ArrayList<String> columnList = Utils.newSmallArrayList();
             DatabaseMetaData meta = conn.getMetaData();
-            ResultSet rs = meta.getColumns(null,
+            try (ResultSet rs = meta.getColumns(null,
                     StringUtils.escapeMetaDataPattern(schemaName),
                     StringUtils.escapeMetaDataPattern(tableName),
-                    null);
-            ArrayList<String> columnList = Utils.newSmallArrayList();
-            while (rs.next()) {
-                columnList.add(rs.getString("COLUMN_NAME"));
+                    null)) {
+                while (rs.next()) {
+                    columnList.add(rs.getString("COLUMN_NAME"));
+                }
             }
             columnTypes = new int[columnList.size()];
             index = new IndexInfo();
             index.schema = schemaName;
             index.table = tableName;
             index.columns = columnList.toArray(new String[0]);
-            rs = meta.getColumns(null,
+            try (ResultSet rs = meta.getColumns(null,
                     StringUtils.escapeMetaDataPattern(schemaName),
                     StringUtils.escapeMetaDataPattern(tableName),
-                    null);
-            for (int i = 0; rs.next(); i++) {
-                columnTypes[i] = rs.getInt("DATA_TYPE");
+                    null)) {
+                for (int i = 0; rs.next(); i++) {
+                    columnTypes[i] = rs.getInt("DATA_TYPE");
+                }
             }
+
             if (keyList.isEmpty()) {
-                rs = meta.getPrimaryKeys(null,
+                try (ResultSet rs = meta.getPrimaryKeys(null,
                         StringUtils.escapeMetaDataPattern(schemaName),
-                        tableName);
-                while (rs.next()) {
-                    keyList.add(rs.getString("COLUMN_NAME"));
+                        tableName)) {
+                    while (rs.next()) {
+                        keyList.add(rs.getString("COLUMN_NAME"));
+                    }
                 }
             }
             if (keyList.isEmpty()) {
@@ -935,15 +959,17 @@ public class FullText {
             ArrayList<String> indexList = Utils.newSmallArrayList();
             PreparedStatement prep = conn.prepareStatement(
                     "SELECT ID, COLUMNS FROM " + SCHEMA + ".INDEXES" +
-                    " WHERE SCHEMA=? AND `TABLE`=?");
+                            " WHERE SCHEMA=? AND `TABLE`=?");
             prep.setString(1, schemaName);
             prep.setString(2, tableName);
-            rs = prep.executeQuery();
-            if (rs.next()) {
-                index.id = rs.getInt(1);
-                String columns = rs.getString(2);
-                if (columns != null) {
-                    Collections.addAll(indexList, StringUtils.arraySplit(columns, ',', true));
+            try (ResultSet rs = prep.executeQuery()) {
+                if (rs.next()) {
+                    index.id = rs.getInt(1);
+                    String columns = rs.getString(2);
+                    if (columns != null) {
+                        String[] cols = StringUtils.arraySplit(columns, ',', true);
+                        Collections.addAll(indexList, cols);
+                    }
                 }
             }
             if (indexList.isEmpty()) {
@@ -1049,21 +1075,22 @@ public class FullText {
                 prepSelectRow.setInt(1, hash);
                 prepSelectRow.setInt(2, index.id);
                 prepSelectRow.setString(3, key);
-                ResultSet rs = prepSelectRow.executeQuery();
-                prepDeleteMap = getStatement(conn, DELETE_MAP);
-                prepDeleteRow = getStatement(conn, DELETE_ROW);
-                if (rs.next()) {
-                    int rowId = rs.getInt(1);
-                    prepDeleteMap.setInt(1, rowId);
-                    int[] wordIds = getWordIds(conn, row);
-                    for (int id : wordIds) {
-                        prepDeleteMap.setInt(2, id);
-                        prepDeleteMap.executeUpdate();
+                try (ResultSet rs = prepSelectRow.executeQuery()) {
+                    prepDeleteMap = getStatement(conn, DELETE_MAP);
+                    prepDeleteRow = getStatement(conn, DELETE_ROW);
+                    if (rs.next()) {
+                        int rowId = rs.getInt(1);
+                        prepDeleteMap.setInt(1, rowId);
+                        int[] wordIds = getWordIds(conn, row);
+                        for (int id : wordIds) {
+                            prepDeleteMap.setInt(2, id);
+                            prepDeleteMap.executeUpdate();
+                        }
+                        prepDeleteRow.setInt(1, hash);
+                        prepDeleteRow.setInt(2, index.id);
+                        prepDeleteRow.setString(3, key);
+                        prepDeleteRow.executeUpdate();
                     }
-                    prepDeleteRow.setInt(1, hash);
-                    prepDeleteRow.setInt(2, index.id);
-                    prepDeleteRow.setString(3, key);
-                    prepDeleteRow.executeUpdate();
                 }
             } finally {
                 IOUtils.closeSilently(prepSelectRow);

@@ -31,6 +31,7 @@ public class TestMDBTransaction extends TestMDBDb {
      */
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
+        test.config.memory = false;
         test.config.networked = true;
         test.config.lazy = true;
         test.config.traceTest = false;
@@ -108,6 +109,7 @@ public class TestMDBTransaction extends TestMDBDb {
             stat.execute("select * from test where id = 1");
 
             conn.setReadOnly(false);
+            assertFalse(conn.isReadOnly());
             int n = stat.executeUpdate("insert into test(id, va)values(1, 'Hello')");
             assertEquals(1, n);
             n = stat.executeUpdate("update test set va = 'Hi' where id = 1");

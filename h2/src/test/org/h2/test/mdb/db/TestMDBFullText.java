@@ -39,10 +39,10 @@ public class TestMDBFullText extends TestMDBDb {
      */
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
-        test.config.traceTest = true;
+        test.config.traceTest = false;
         test.config.memory = true;
-        //test.config.networked = true;
-        //test.config.lazy = true;
+        test.config.networked = true;
+        test.config.lazy = true;
         test.testFromMain();
     }
 
@@ -143,10 +143,13 @@ public class TestMDBFullText extends TestMDBDb {
             assertEquals("SCORE", rs.getMetaData().getColumnLabel(2));
             assertEquals("\"PUBLIC\".\"TEST\" WHERE \"ID\"=1", rs.getString(1));
             assertEquals("1.0", rs.getString(2));
+            rs.close();
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One', 0, 0)");
             assertFalse(rs.next());
+            rs.close();
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('One_Word', 0, 0)");
             assertTrue(rs.next());
+            rs.close();
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
             assertTrue(rs.next());
             assertEquals("SCHEMA", rs.getMetaData().getColumnLabel(1));
@@ -157,10 +160,11 @@ public class TestMDBFullText extends TestMDBDb {
             assertEquals("TEST", rs.getString(2));
             assertEquals("[ID]", rs.getString(3));
             assertEquals("[1]", rs.getString(4));
+            rs.close();
 
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH('this', 0, 0)");
             assertFalse(rs.next());
-
+            rs.close();
             if (!config.memory) {
                 conn.close();
             }
@@ -169,12 +173,15 @@ public class TestMDBFullText extends TestMDBDb {
             conn.setAutoCommit(false);
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
             assertTrue(rs.next());
+            rs.close();
             stat.execute("delete from test");
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
             assertFalse(rs.next());
+            rs.close();
             conn.rollback();
             rs = stat.executeQuery("SELECT * FROM FT_SEARCH_DATA('Welcome', 0, 0)");
             assertTrue(rs.next());
+            rs.close();
             conn.setAutoCommit(true);
         } finally {
             close(connList);
@@ -280,7 +287,7 @@ public class TestMDBFullText extends TestMDBDb {
             int len = 2;
             Task[] task = new Task[len];
             for (int i = 0; i < len; i++) {
-                Connection conn = getConnection("fullText;LOCK_TIMEOUT=60000", connList);
+                Connection conn = getConnection("fullText;LOCK_TIMEOUT=10000", connList);
                 Statement stat = conn.createStatement();
                 initFullText(stat, lucene);
                 initFullText(stat, lucene);
@@ -313,10 +320,10 @@ public class TestMDBFullText extends TestMDBDb {
                             for (String knownWord : KNOWN_WORDS) {
                                 trace("searching for " + knownWord + " with " +
                                         Thread.currentThread());
-                                ResultSet rs = stat.executeQuery("SELECT * FROM " +
-                                        prefix + "_SEARCH('" + knownWord +
-                                        "', 0, 0)");
-                                assertTrue(rs.next());
+                                try (ResultSet rs = stat.executeQuery("SELECT * FROM " +
+                                        prefix + "_SEARCH('" + knownWord + "', 0, 0)")) {
+                                    assertTrue(rs.next());
+                                }
                             }
                         }
                         trace("closing connection");

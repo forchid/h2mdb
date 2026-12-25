@@ -101,6 +101,7 @@ public class MDBTx implements Tx {
     final MDBSession mdbSession;
 
     private volatile boolean aborted;
+    private long refCount;
 
     MDBTx(MDBTxEngine txEngine, int transactionId, long sequenceNum, int status, int timeoutMillis,
           IsolationLevel isolationLevel, RollbackListener listener, MDBSession mdbSession) {
@@ -143,6 +144,21 @@ public class MDBTx implements Tx {
     @Override
     public void markAborted() {
         this.aborted = true;
+    }
+
+    @Override
+    public long refCount() {
+        return this.refCount;
+    }
+
+    @Override
+    public void incRefCount() {
+        this.refCount++;
+    }
+
+    @Override
+    public long decRefCount() {
+        return --this.refCount;
     }
 
     @Override
