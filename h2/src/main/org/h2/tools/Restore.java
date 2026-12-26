@@ -125,6 +125,9 @@ public class Restore extends Tool {
         if (fileName.endsWith(Constants.SUFFIX_MV_FILE)) {
             return fileName.substring(0,
                     fileName.length() - Constants.SUFFIX_MV_FILE.length());
+        } else if (fileName.endsWith(Constants.SUFFIX_MDB_FILE)) {
+            return fileName.substring(0,
+                    fileName.length() - Constants.SUFFIX_MDB_FILE.length());
         }
         return null;
     }

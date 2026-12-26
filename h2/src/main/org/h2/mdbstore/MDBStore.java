@@ -9,12 +9,15 @@ package org.h2.mdbstore;
 import org.h2.engine.Constants;
 import org.h2.mvstore.WriteBuffer;
 import org.h2.mvstore.type.*;
+import org.h2.store.fs.FilePath;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
 import org.lmdbjava.*;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -29,6 +32,8 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * The MDB store that holds a LMDB env, supports Dbi(map) ops and txn management.
@@ -908,6 +913,31 @@ public class MDBStore implements AutoCloseable {
             }
             return set;
         }
+    }
+
+    public void backup(ZipOutputStream out) throws IOException {
+        String p = this.fileName;
+        String f = FilePath.get(p).toRealPath().getName();
+        f = correctFileName(f);
+        out.putNextEntry(new ZipEntry(f));
+        try (InputStream in = new FileInputStream(p)) {
+            IOUtils.copy(in, out);
+        }
+        out.closeEntry();
+    }
+
+    /**
+     * Fix the file name, replacing backslash with slash.
+     *
+     * @param f the file name
+     * @return the corrected file name
+     */
+    public static String correctFileName(String f) {
+        f = f.replace('\\', '/');
+        if (f.startsWith("/")) {
+            f = f.substring(1);
+        }
+        return f;
     }
 
     private static class DataTypeWrapper<K> {

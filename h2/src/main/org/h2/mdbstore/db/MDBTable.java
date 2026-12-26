@@ -39,11 +39,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import static java.util.concurrent.atomic.AtomicReferenceFieldUpdater.*;
 
 /**
  * A lock-free table stored in a MDBStore.
  */
 public class MDBTable extends StoreTable {
+
+    private static final AtomicReferenceFieldUpdater<MDBTable, SessionLocal> lockExclusiveSessionUpdater
+            = newUpdater(MDBTable.class, SessionLocal.class, "lockExclusiveSession");
 
     private final AtomicInteger changesUntilAnalyze;
     private int nextAnalyze;
@@ -300,7 +305,7 @@ public class MDBTable extends StoreTable {
 
     @Override
     public boolean isLockedExclusively() {
-        return this.lockExclusiveSession != null;
+        return lockExclusiveSessionUpdater.get(this) != null;
     }
 
     /**
@@ -311,12 +316,13 @@ public class MDBTable extends StoreTable {
      */
     @Override
     public boolean isLockedExclusivelyBy(SessionLocal session) {
-        if (this.lockExclusiveSession == session) {
-            return true;
-        } else {
-            MDBTx tx = (MDBTx) session.getTransaction();
-            return tx.isBlockerSelf();
-        }
+        return lockExclusiveSessionUpdater.get(this) == session
+                || isBlockerSelf(session);
+    }
+
+    private static boolean isBlockerSelf(SessionLocal session) {
+        MDBTx tx = (MDBTx) session.getTransaction();
+        return tx.isBlockerSelf();
     }
 
     @Override
@@ -329,8 +335,11 @@ public class MDBTable extends StoreTable {
             return false;
         }
 
-        if (isLockedExclusivelyBy(session)) {
-            this.lockExclusiveSession = session;
+        if (lockExclusiveSessionUpdater.get(this) == session) {
+            return true;
+        } else if (isBlockerSelf(session)) {
+            lockExclusiveSessionUpdater.set(this, session);
+            session.registerTableAsLocked(this);
             return true;
         }
         MDBTx tx = (MDBTx) session.getTransaction();
@@ -340,15 +349,16 @@ public class MDBTable extends StoreTable {
             throw DbException.get(ErrorCode.WRITE_READ_ONLY_TRANSACTION, m);
         }
         tx.openMap(getMapName());
-        this.lockExclusiveSession = session;
+        lockExclusiveSessionUpdater.set(this, session);
+        session.registerTableAsLocked(this);
 
         return true;
     }
 
     @Override
     public void unlock(SessionLocal s) {
-        if (super.database != null && this.lockExclusiveSession == s) {
-            this.lockExclusiveSession = null;
+        if (super.database != null) {
+            lockExclusiveSessionUpdater.compareAndSet(this, s, null);
         }
     }
 
@@ -405,7 +415,7 @@ public class MDBTable extends StoreTable {
     @Override
     protected void invalidate() {
         super.invalidate();
-        this.lockExclusiveSession = null;
+        lockExclusiveSessionUpdater.set(this, null);
     }
 
     @Override

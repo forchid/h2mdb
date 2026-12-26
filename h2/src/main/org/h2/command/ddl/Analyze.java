@@ -18,6 +18,7 @@ import org.h2.schema.Schema;
 import org.h2.table.Column;
 import org.h2.table.Table;
 import org.h2.table.TableType;
+import org.h2.util.IOUtils;
 import org.h2.value.DataType;
 import org.h2.value.Value;
 
@@ -188,35 +189,39 @@ public class Analyze extends DefineCommand {
             return;
         }
         Cursor cursor = table.getScanIndex(session).find(session, null, null, false);
-        if (cursor.next()) {
-            SelectivityData[] array = new SelectivityData[columnCount];
-            for (int i = 0; i < columnCount; i++) {
-                Column col = columns[i];
-                if (!DataType.isLargeObject(col.getType().getValueType())) {
-                    array[i] = new SelectivityData();
+        try {
+            if (cursor.next()) {
+                SelectivityData[] array = new SelectivityData[columnCount];
+                for (int i = 0; i < columnCount; i++) {
+                    Column col = columns[i];
+                    if (!DataType.isLargeObject(col.getType().getValueType())) {
+                        array[i] = new SelectivityData();
+                    }
                 }
-            }
-            long rowNumber = 0;
-            do {
-                Row row = cursor.get();
+                long rowNumber = 0;
+                do {
+                    Row row = cursor.get();
+                    for (int i = 0; i < columnCount; i++) {
+                        SelectivityData selectivity = array[i];
+                        if (selectivity != null) {
+                            selectivity.add(row.getValue(i));
+                        }
+                    }
+                    rowNumber++;
+                } while ((sample <= 0 || rowNumber < sample) && cursor.next());
                 for (int i = 0; i < columnCount; i++) {
                     SelectivityData selectivity = array[i];
                     if (selectivity != null) {
-                        selectivity.add(row.getValue(i));
+                        columns[i].setSelectivity(selectivity.getSelectivity(rowNumber));
                     }
                 }
-                rowNumber++;
-            } while ((sample <= 0 || rowNumber < sample) && cursor.next());
-            for (int i = 0; i < columnCount; i++) {
-                SelectivityData selectivity = array[i];
-                if (selectivity != null) {
-                    columns[i].setSelectivity(selectivity.getSelectivity(rowNumber));
+            } else {
+                for (int i = 0; i < columnCount; i++) {
+                    columns[i].setSelectivity(0);
                 }
             }
-        } else {
-            for (int i = 0; i < columnCount; i++) {
-                columns[i].setSelectivity(0);
-            }
+        } finally {
+            IOUtils.closeSilently(cursor);
         }
         session.getDatabase().updateMeta(session, table);
     }

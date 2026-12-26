@@ -67,7 +67,8 @@ public class BackupCommand extends Prepared {
                     dir = FileLister.getDir(dir);
                     ArrayList<String> fileList = FileLister.getDatabaseFiles(dir, name, true);
                     for (String n : fileList) {
-                        if (n.endsWith(Constants.SUFFIX_MV_FILE)) {
+                        if (n.endsWith(Constants.SUFFIX_MV_FILE) ||
+                            n.endsWith(Constants.SUFFIX_MDB_FILE)) {
                             store.backup(out);
                         }
                     }

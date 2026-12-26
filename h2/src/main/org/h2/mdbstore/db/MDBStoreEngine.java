@@ -218,7 +218,10 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void flush() {
-        // ok.
+        MDBStore store = this.mdbStore;
+        if (store.isPersistent() && !store.isReadOnly()) {
+            sync();
+        }
     }
 
     @Override
@@ -228,7 +231,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public void backup(ZipOutputStream out) throws IOException {
-        throw new UnsupportedOperationException();
+        this.mdbStore.backup(out);
     }
 
     @Override
