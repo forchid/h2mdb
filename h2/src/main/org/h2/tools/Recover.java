@@ -18,17 +18,17 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Enumeration;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.Map;
+import java.util.*;
 import java.util.Map.Entry;
 import org.h2.engine.Constants;
 import org.h2.engine.DbObject;
 import org.h2.engine.MetaRecord;
+import org.h2.mdbstore.MDBMap;
+import org.h2.mdbstore.MDBStore;
+import org.h2.mdbstore.db.MDBLobStorageMap;
+import org.h2.mdbstore.db.MDBStreamStore;
+import org.h2.mdbstore.tx.MDBTx;
+import org.h2.mdbstore.tx.MDBTxEngine;
 import org.h2.message.DbException;
 import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
@@ -42,23 +42,22 @@ import org.h2.mvstore.type.DataType;
 import org.h2.mvstore.type.MetaType;
 import org.h2.mvstore.type.StringDataType;
 import org.h2.result.Row;
+import org.h2.result.RowFactory;
+import org.h2.result.SearchRow;
 import org.h2.store.DataHandler;
 import org.h2.store.FileLister;
 import org.h2.store.FileStore;
 import org.h2.store.LobStorageFrontend;
 import org.h2.store.LobStorageInterface;
 import org.h2.store.fs.FileUtils;
+import org.h2.table.Column;
 import org.h2.util.HasSQL;
 import org.h2.util.IOUtils;
 import org.h2.util.SmallLRUCache;
 import org.h2.util.StringUtils;
 import org.h2.util.TempFileDeleter;
 import org.h2.util.Tool;
-import org.h2.value.CompareMode;
-import org.h2.value.Value;
-import org.h2.value.ValueCollectionBase;
-import org.h2.value.ValueLob;
-import org.h2.value.ValueJson;
+import org.h2.value.*;
 import org.h2.value.lob.LobData;
 import org.h2.value.lob.LobDataDatabase;
 
@@ -253,6 +252,12 @@ public class Recover extends Tool implements DataHandler {
                 try (PrintWriter writer = getWriter(f + ".h2.db", ".sql")) {
                     dumpMVStoreFile(writer, fileName);
                 }
+            } else if (fileName.endsWith(Constants.SUFFIX_MDB_FILE)) {
+                String f = fileName.substring(0, fileName.length() -
+                        Constants.SUFFIX_MDB_FILE.length());
+                try (PrintWriter writer = getWriter(f + ".h2.db", ".sql")) {
+                    dumpMDBStoreFile(writer, fileName);
+                }
             }
         }
     }
@@ -413,6 +418,140 @@ public class Recover extends Tool implements DataHandler {
         }
     }
 
+    private void dumpMDBStoreFile(PrintWriter writer, String fileName) {
+        writer.println("-- MDBStore");
+        String className = getClass().getName();
+        writer.println("CREATE ALIAS IF NOT EXISTS READ_BLOB_MAP FOR '" + className + ".readBlobMap';");
+        writer.println("CREATE ALIAS IF NOT EXISTS READ_CLOB_MAP FOR '" + className + ".readClobMap';");
+        resetSchema();
+        setDatabaseName(fileName.substring(0, fileName.length() - Constants.SUFFIX_MDB_FILE.length()));
+        try (MDBStore mdb = MDBStore.openRead(fileName)) {
+            dumpLobMaps(writer, mdb);
+            writer.println("-- Types");
+            dumpTypes(writer, mdb);
+            mdb.rollback();
+            writer.println("-- Tables");
+            MDBTxEngine txStore = new MDBTxEngine(mdb, new ValueDataType());
+            try {
+                txStore.init();
+            } catch (Throwable e) {
+                writeError(writer, e);
+            }
+
+            // extract the metadata so we can dump the settings
+            Set<String> mapNames = mdb.getMapNames();
+            mdb.rollback();
+            for (String mapName : mapNames) {
+                if (!mapName.startsWith("table.")) {
+                    continue;
+                }
+                String tableId = mapName.substring("table.".length());
+                if (Integer.parseInt(tableId) == 0) {
+                    MDBTx tx = txStore.begin(true);
+                    try {
+                        MDBMap<Long, SearchRow> dataMap = tx.openMap(mapName);
+                        Iterator<Long> dataIt = dataMap.keyIterator(null);
+                        try {
+                            while (dataIt.hasNext()) {
+                                Long rowId = dataIt.next();
+                                Row row = (Row) dataMap.get(rowId);
+                                try {
+                                    writeMetaRow(row);
+                                } catch (Throwable t) {
+                                    writeError(writer, t);
+                                }
+                            }
+                        } finally {
+                            IOUtils.closeSilently(dataIt);
+                        }
+                    } finally {
+                        tx.rollback();
+                    }
+                }
+            }
+            // Have to do these before the tables because settings like COLLATION may affect
+            // some of them, and we can't change settings after we have created user tables
+            writeSchemaSET(writer);
+            writer.println("---- Table Data ----");
+            for (String mapName : mapNames) {
+                if (!mapName.startsWith("table.")) {
+                    continue;
+                }
+                String tableId = mapName.substring("table.".length());
+                if (Integer.parseInt(tableId) == 0) {
+                    continue;
+                }
+                MDBTx tx = txStore.begin(true);
+                try {
+                    MDBMap<?, ?> dataMap = tx.openMap(mapName);
+                    Iterator<?> dataIt = dataMap.keyIterator(null);
+                    try {
+                        boolean init = false;
+                        while (dataIt.hasNext()) {
+                            Object rowId = dataIt.next();
+                            Object value = dataMap.get(rowId);
+                            Value[] values;
+                            if (value instanceof Row) {
+                                values = ((Row) value).getValueList();
+                                recordLength = values.length;
+                            } else {
+                                values = ((ValueCollectionBase) value).getList();
+                                recordLength = values.length - 1;
+                            }
+                            if (!init) {
+                                setStorage(Integer.parseInt(tableId));
+                                // init the column types
+                                StringBuilder builder = new StringBuilder();
+                                for (valueId = 0; valueId < recordLength; valueId++) {
+                                    String columnName = storageName + "." + valueId;
+                                    builder.setLength(0);
+                                    getSQL(builder, columnName, values[valueId]);
+                                }
+                                createTemporaryTable(writer);
+                                init = true;
+                            }
+                            StringBuilder buff = new StringBuilder();
+                            buff.append("INSERT INTO O_").append(tableId)
+                                    .append(" VALUES(");
+                            for (valueId = 0; valueId < recordLength; valueId++) {
+                                if (valueId > 0) {
+                                    buff.append(", ");
+                                }
+                                String columnName = storageName + "." + valueId;
+                                getSQL(buff, columnName, values[valueId]);
+                            }
+                            buff.append(");");
+                            writer.println(buff);
+                        }
+                    } finally {
+                        IOUtils.closeSilently(dataIt);
+                    }
+                } finally {
+                    tx.rollback();
+                }
+            }
+            writeSchema(writer);
+            writer.println("DROP ALIAS READ_BLOB_MAP;");
+            writer.println("DROP ALIAS READ_CLOB_MAP;");
+            writer.println("DROP TABLE IF EXISTS INFORMATION_SCHEMA.LOB_BLOCKS;");
+        } catch (Throwable e) {
+            writeError(writer, e);
+        }
+    }
+
+    RowFactory createMetaRowFactory() {
+        Column[] cols = new Column[4];
+        Column columnId = new Column("ID", TypeInfo.TYPE_INTEGER);
+        columnId.setNullable(false);
+        cols[0] = columnId;
+        cols[1] = new Column("HEAD", TypeInfo.TYPE_INTEGER);
+        cols[2] = new Column("TYPE", TypeInfo.TYPE_INTEGER);
+        cols[3] = new Column("SQL", TypeInfo.TYPE_VARCHAR);
+        RowFactory rowFactory = RowFactory.getRowFactory();
+        return rowFactory.createRowFactory(null, CompareMode.getInstance(null, 0),
+                null, cols, null, false);
+    }
+
     static void dumpLayout(PrintWriter writer, MVStore mv) {
         Map<String, String> layout = mv.getLayoutMap();
         for (Entry<String, String> e : layout.entrySet()) {
@@ -432,6 +571,16 @@ public class Recover extends Tool implements DataHandler {
                                                 .keyType(StringDataType.INSTANCE)
                                                 .valueType(new MetaType<>(null, null));
         MVMap<String,DataType<?>> map = mv.openMap("_", builder);
+        for (Entry<String,?> e : map.entrySet()) {
+            writer.println("-- " + e.getKey() + " = " + e.getValue());
+        }
+    }
+
+    static void dumpTypes(PrintWriter writer, MDBStore mdb) {
+        MDBMap.Builder<String, DataType<?>> builder = new MDBMap.Builder<String, DataType<?>>()
+                .keyType(StringDataType.INSTANCE)
+                .valueType(new MetaType<>(null, null));
+        MDBMap<String,DataType<?>> map = mdb.openMap("_", builder);
         for (Entry<String,?> e : map.entrySet()) {
             writer.println("-- " + e.getKey() + " = " + e.getValue());
         }
@@ -491,6 +640,70 @@ public class Recover extends Tool implements DataHandler {
             for (Long k : lobData.keyList()) {
                 writer.println("--     " + k + " len " + lobData.get(k).length);
             }
+        }
+    }
+
+    void dumpLobMaps(PrintWriter writer, MDBStore mdb) {
+        lobMaps = mdb.hasMap("lobData");
+        if (!lobMaps) {
+            return;
+        }
+        MDBTxEngine txStore = new MDBTxEngine(mdb);
+        MDBTx tx = txStore.begin(true);
+        try {
+            tx.setBound(true);
+            MDBMap<Long, byte[]> lobData = MDBLobStorageMap.openLobDataMap(tx);
+            MDBMap<Long, MDBLobStorageMap.BlobMeta> lobMap = MDBLobStorageMap.openLobMap(tx);
+            writer.println("-- LOB");
+            writer.println("CREATE TABLE IF NOT EXISTS " +
+                    "INFORMATION_SCHEMA.LOB_BLOCKS(" +
+                    "LOB_ID BIGINT, SEQ INT, DATA VARBINARY, " +
+                    "PRIMARY KEY(LOB_ID, SEQ));");
+            boolean hasErrors = false;
+            try (MDBStreamStore streamStore = new MDBStreamStore(tx, lobData)) {
+                for (Entry<Long, MDBLobStorageMap.BlobMeta> e : lobMap.entrySet()) {
+                    long lobId = e.getKey();
+                    MDBLobStorageMap.BlobMeta value = e.getValue();
+                    byte[] streamStoreId = value.streamStoreId;
+                    InputStream in = streamStore.get(streamStoreId);
+                    int len = 8 * 1024;
+                    byte[] block = new byte[len];
+                    try {
+                        for (int seq = 0; ; seq++) {
+                            int l = IOUtils.readFully(in, block, block.length);
+                            if (l > 0) {
+                                writer.print("INSERT INTO INFORMATION_SCHEMA.LOB_BLOCKS " +
+                                        "VALUES(" + lobId + ", " + seq + ", X'");
+                                writer.print(StringUtils.convertBytesToHex(block, l));
+                                writer.println("');");
+                            }
+                            if (l != len) {
+                                break;
+                            }
+                        }
+                    } catch (IOException ex) {
+                        writeError(writer, ex);
+                        hasErrors = true;
+                    }
+                }
+            }
+            writer.println("-- lobMap.size: " + lobMap.sizeAsLong());
+            writer.println("-- lobData.size: " + lobData.sizeAsLong());
+
+            if (hasErrors) {
+                writer.println("-- lobMap");
+                for (Long k : lobMap.keyList()) {
+                    MDBLobStorageMap.BlobMeta value = lobMap.get(k);
+                    byte[] streamStoreId = value.streamStoreId;
+                    writer.println("--     " + k + " " + StreamStore.toString(streamStoreId));
+                }
+                writer.println("-- lobData");
+                for (Long k : lobData.keyList()) {
+                    writer.println("--     " + k + " len " + lobData.get(k).length);
+                }
+            }
+        } finally {
+            tx.rollback();
         }
     }
 

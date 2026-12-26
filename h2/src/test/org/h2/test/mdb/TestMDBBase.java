@@ -17,6 +17,7 @@ public abstract class TestMDBBase extends TestBase {
 
     static {
         System.setProperty("h2.mdbNosync", "true");
+        System.setProperty("h2.mdbStore", "true");
     }
 
     protected String prepareFile() {

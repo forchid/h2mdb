@@ -89,8 +89,8 @@ public class TcpServer implements Service {
             managementPassword = StringUtils.convertBytesToHex(MathUtils.secureRandomBytes(32));
         }
         // avoid using the driver manager
-        JdbcConnection conn = new JdbcConnection("jdbc:h2:" + getManagementDbName(port), null, "", managementPassword,
-                false);
+        String url = "jdbc:h2:" + getManagementDbName(port);
+        JdbcConnection conn = new JdbcConnection(url, null, "", managementPassword, false);
         managementDb = conn;
 
         try (Statement stat = conn.createStatement()) {

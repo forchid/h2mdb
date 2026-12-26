@@ -80,22 +80,16 @@ public final class TriggerObject extends SchemaObject {
         try {
             SessionLocal sysSession = database.getSystemSession();
             Connection c2 = sysSession.createConnection(false);
-            boolean readOnly = c2.isReadOnly();
-            c2.setReadOnly(true);
-            try {
-                Object obj;
-                if (triggerClassName != null) {
-                    obj = JdbcUtils.loadUserClass(triggerClassName)
-                            .getDeclaredConstructor().newInstance();
-                } else {
-                    obj = loadFromSource();
-                }
-                triggerCallback = (Trigger) obj;
-                triggerCallback.init(c2, getSchema().getName(), getName(),
-                        table.getName(), before, typeMask);
-            } finally {
-                c2.setReadOnly(readOnly);
+            Object obj;
+            if (triggerClassName != null) {
+                obj = JdbcUtils.loadUserClass(triggerClassName)
+                        .getDeclaredConstructor().newInstance();
+            } else {
+                obj = loadFromSource();
             }
+            triggerCallback = (Trigger) obj;
+            triggerCallback.init(c2, getSchema().getName(), getName(),
+                    table.getName(), before, typeMask);
             triggerCallback.setSingleWriter(sysSession.isSingleWriter());
         } catch (Throwable e) {
             // try again later

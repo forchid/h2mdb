@@ -19,6 +19,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -78,8 +79,8 @@ public class MDBStore implements AutoCloseable {
     private FileLock fileLock;
     private final Env<?> env;
     private final Class<?> bufferClass;
-    // stateMap: map name -> 56 bits map size + 8 bits state flags
-    private final MDBMap<String, Long> mapStates;
+    // stateMap: map name -> version 1B + state data (big-endian order)
+    private final MDBMap<String, byte[]> mapStates;
 
     // Txn states.
     final ThreadLocal<LocalTxn> localTxn = new ThreadLocal<>();
@@ -223,10 +224,10 @@ public class MDBStore implements AutoCloseable {
         }
     }
 
-    private MDBMap<String, Long> openMapStates() {
-        MDBMap.Builder<String, Long> builder = new MDBMap.Builder<String, Long>()
+    private MDBMap<String, byte[]> openMapStates() {
+        MDBMap.Builder<String, byte[]> builder = new MDBMap.Builder<String, byte[]>()
                 .keyType(StringDataType.INSTANCE)
-                .valueType(LongDataType.INSTANCE);
+                .valueType(ByteArrayDataType.INSTANCE);
         return openMap(MAP_STATE_NAME, builder, true);
     }
 
@@ -765,6 +766,21 @@ public class MDBStore implements AutoCloseable {
                     if (readOnly) dbi = env.openDbi(tx, nbs, comparator, nativeCb);
                     else dbi = env.openDbi(tx, nbs, comparator, nativeCb, DbiFlags.MDB_CREATE);
                     c.put("dbi", dbi);
+                    if (!internal) {
+                        ByteBuffer kvKeyBuffer = getMapKeyValueRegistrationKeys(name);
+                        Integer keyRegKey = null, valRegKey = null;
+                        if (kvKeyBuffer == null) {
+                            DataType<K> keyType = builder.getKeyType();
+                            if (keyType != null) keyRegKey = keyType.hashCode();
+                            DataType<V> valueType = builder.getValueType();
+                            if (valueType != null) valRegKey = valueType.hashCode();
+                        } else {
+                            keyRegKey = kvKeyBuffer.getInt();
+                            valRegKey = kvKeyBuffer.getInt();
+                        }
+                        c.put("key", keyRegKey);
+                        c.put("val", valRegKey);
+                    }
                     map = builder.create(this, c);
                     keyTypeWrapper.dataType = map.getKeyType();
                     // Now caching the map in local, and put it into shared after tx commited,
@@ -788,12 +804,14 @@ public class MDBStore implements AutoCloseable {
                 local.openSem = sem;
             }
             if (!isShared && !internal) {
-                Long state = this.mapStates.get(name);
+                byte[] state = this.mapStates.get(name);
                 if (state == null) {
                     // A new or deleted map.
-                    this.mapStates.put(name, 0L);
+                    byte[] initState = StateMapFormat.DEFAULT.getInitState(map);
+                    this.mapStates.put(name, initState);
                 } else {
-                    map.setStateFlags((int)(state & 0xff));
+                    int stateFlags = getStateMapFormat(state).getMapStateFlags(state);
+                    map.setStateFlags(stateFlags);
                     if (map.isVolatile()) {
                         if (readOnly) {
                             if (!map.isEmpty()) map.setLocal(true);
@@ -806,6 +824,146 @@ public class MDBStore implements AutoCloseable {
         }
 
         return map;
+    }
+
+    private static StateMapFormat getStateMapFormat(byte[] state) {
+        int v = state[0] & 0xff;
+        if (v == StateMapFormat.V1.getVersion()) {
+            return StateMapFormat.V1;
+        } else {
+            String s = "Unknown MDBMap state format version "+ v;
+            throw new IllegalStateException(s);
+        }
+    }
+
+    interface StateMapFormat {
+
+        StateMapFormat V1 = new StateMapFormatV1();
+
+        StateMapFormat DEFAULT = V1;
+
+        int getVersion();
+
+        <K, V> byte[] getInitState(MDBMap<K, V> map);
+
+        default ByteBuffer getMapStateBuffer(byte[] state) {
+            return ByteBuffer.wrap(state).order(ByteOrder.BIG_ENDIAN);
+        }
+
+        int getMapStateFlags(byte[] state);
+        void setMapStateFlags(byte[] state, int stateFlags);
+
+        byte[] setMapSize(byte[] state, long size);
+        long getMapSize(byte[] state);
+
+        ByteBuffer getMapKeyValueRegistrationKeys(byte[] state);
+
+    }
+
+    /**
+     * The format: version 1B + state flags 1B + keyType hash 4B + valueType hash 4B + map size 8B.
+     */
+    private static class StateMapFormatV1 implements StateMapFormat {
+
+        @Override
+        public int getVersion() {
+            return 0x01;
+        }
+
+        @Override
+        public <K, V> byte[] getInitState(MDBMap<K, V> map) {
+            byte[] state = new byte[18];
+            return getMapStateBuffer(state)
+                    .put((byte)getVersion())
+                    .put((byte)0)
+                    .putInt(map.getKeyType().hashCode())
+                    .putInt(map.getValueType().hashCode())
+                    .putLong(0L)
+                    .array();
+        }
+
+        @Override
+        public int getMapStateFlags(byte[] state) {
+            return state[1] & 0xff;
+        }
+
+        @Override
+        public void setMapStateFlags(byte[] state, int stateFlags) {
+            state[1] = (byte)stateFlags;
+        }
+
+        @Override
+        public byte[] setMapSize(byte[] state, long size) {
+            return getMapStateBuffer(state).putLong(10, size).array();
+        }
+
+        @Override
+        public long getMapSize(byte[] state) {
+            return getMapStateBuffer(state).getLong(10);
+        }
+
+        @Override
+        public ByteBuffer getMapKeyValueRegistrationKeys(byte[] state) {
+            return getMapStateBuffer(state).position(2).slice();
+        }
+
+    }
+
+    <K, V> void saveMapStateFlags(MDBMap<K,V> map, int stateFlags) {
+        byte[] state = loadState(map);
+        getStateMapFormat(state).setMapStateFlags(state, stateFlags);
+        saveState(map, state);
+    }
+
+    <K, V> long loadMapSize(MDBMap<K,V> map) {
+        byte[] state = loadState(map);
+        return getStateMapFormat(state).getMapSize(state);
+    }
+
+    <K, V> void incMapSize(MDBMap<K,V> map, long delta) {
+        byte[] oldState = loadState(map);
+        StateMapFormat f = getStateMapFormat(oldState);
+        long size = f.getMapSize(oldState);
+        if (delta != Long.MIN_VALUE) {
+            size += delta;
+        }
+        if (size < 0L) {
+            throw new MDBMap.SizeExceededException(map.getName(), size);
+        }
+        byte[] newState = f.setMapSize(oldState, size);
+        saveState(map, newState);
+    }
+
+    private ByteBuffer getMapKeyValueRegistrationKeys(String mapName) {
+        byte[] state = this.mapStates.get(mapName);
+        if (state == null) {
+            return null;
+        } else {
+            return getStateMapFormat(state).getMapKeyValueRegistrationKeys(state);
+        }
+    }
+
+    private <K, V> void saveState(MDBMap<K,V> map, byte[] newState) {
+        String mapName = map.getName();
+        if (isStateMap(mapName)) {
+            throw new IllegalArgumentException("MDBStore state map");
+        }
+        if (newState == null) {
+            throw new NullPointerException("MDBMap newState");
+        }
+        this.mapStates.put(mapName, newState);
+    }
+
+    private <K, V> byte[] loadState(MDBMap<K,V> map) {
+        String mapName = map.getName();
+        if (isStateMap(mapName)) {
+            throw new IllegalArgumentException("MDBStore state map");
+        }
+        return this.mapStates.get(mapName);
+    }
+
+    boolean isStateMap(String name) {
+        return MAP_STATE_NAME.equals(name);
     }
 
     /**
@@ -846,32 +1004,6 @@ public class MDBStore implements AutoCloseable {
      */
     public MDBSession openSession() {
         return openSession(null, isReadOnly(), 0);
-    }
-
-    <K, V> void saveState(MDBMap<K,V> map, long newState) {
-        String mapName = map.getName();
-        if (isStateMap(mapName)) {
-            throw new IllegalArgumentException("MDBStore state map");
-        }
-        this.mapStates.put(mapName, newState);
-    }
-
-    <K, V> long loadState(MDBMap<K,V> map) {
-        String mapName = map.getName();
-        if (isStateMap(mapName)) {
-            throw new IllegalArgumentException("MDBStore state map");
-        }
-
-        Long mapState = this.mapStates.get(mapName);
-        if (mapState == null) {
-            return 0L;
-        } else {
-            return mapState;
-        }
-    }
-
-    boolean isStateMap(String name) {
-        return MAP_STATE_NAME.equals(name);
     }
 
     <K, V> void markDirty(MDBMap<K,V> map, boolean cacheMap) {
@@ -938,6 +1070,11 @@ public class MDBStore implements AutoCloseable {
             f = f.substring(1);
         }
         return f;
+    }
+
+    public String getFileName() {
+        String p = this.fileName;
+        return p == null? this.memFile.getAbsolutePath(): p;
     }
 
     private static class DataTypeWrapper<K> {

@@ -404,7 +404,7 @@ public final class Database implements DataHandler, CastDataProvider {
                 }
                 stopServer();
                 traceSystem.close();
-                closeOpenFilesAndUnlock();
+                closeOpenFilesAndUnlock(true);
             } catch (Throwable ex) {
                 e.addSuppressed(ex);
             }
@@ -1313,12 +1313,16 @@ public final class Database implements DataHandler, CastDataProvider {
      * Close all open files and unlock the database.
      */
     private synchronized void closeOpenFilesAndUnlock() {
+        closeOpenFilesAndUnlock(false);
+    }
+
+    private synchronized void closeOpenFilesAndUnlock(boolean shutdownImmediately) {
         try {
             if (lobStorage != null) {
                 lobStorage.close();
             }
             if (store != null && !store.isClosed()) {
-                if (compactMode == CommandInterface.SHUTDOWN_IMMEDIATELY) {
+                if (shutdownImmediately || compactMode == CommandInterface.SHUTDOWN_IMMEDIATELY) {
                     store.closeImmediately();
                 } else {
                     int allowedCompactionTime =

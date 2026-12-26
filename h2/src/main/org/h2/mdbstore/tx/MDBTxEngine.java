@@ -6,12 +6,10 @@
 package org.h2.mdbstore.tx;
 
 import org.h2.api.ErrorCode;
-import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBSession;
 import org.h2.mdbstore.MDBStore;
-import org.h2.mdbstore.db.MDBStoreEngine;
 import org.h2.message.DbException;
 import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.type.DataType;
@@ -22,8 +20,7 @@ import org.h2.storage.tx.RollbackListener;
 import org.h2.storage.tx.Tx;
 import org.h2.storage.tx.TxEngine;
 import org.h2.storage.tx.VersionedBitSet;
-import org.lmdbjava.LmdbException;
-import org.lmdbjava.Txn;
+import org.lmdbjava.*;
 
 import java.util.Map;
 import java.util.Objects;
@@ -55,8 +52,6 @@ public class MDBTxEngine implements TxEngine {
 
     private volatile int state;
 
-    protected final Database db;
-    final MDBStoreEngine storeEngine;
     /**
      * The store.
      */
@@ -101,30 +96,25 @@ public class MDBTxEngine implements TxEngine {
     /**
      * Create a new transaction engine.
      *
-     * @param db the database
-     * @param store the store engine
+     * @param store the MDB store
      */
-    public MDBTxEngine(Database db, MDBStoreEngine store) {
-        this(db, store, new ObjectDataType());
+    public MDBTxEngine(MDBStore store) {
+        this(store, new ObjectDataType());
     }
 
-    public MDBTxEngine(Database db, MDBStoreEngine store, DataType<?> dataType) {
-        this(db, store, new MetaType<>(null, null), dataType, 0);
+    public MDBTxEngine(MDBStore store, DataType<?> dataType) {
+        this(store, new MetaType<>(null, null), dataType, 0);
     }
 
     /**
      * Create a new transaction engine.
-     * @param db the database
-     * @param store the store engine
+     * @param store the MDB store
      * @param metaDataType the data type for type registry map values
      * @param dataType default data type for map keys and values
      * @param timeoutMillis lock acquisition timeout in milliseconds, 0 means no wait
      */
-    public MDBTxEngine(Database db, MDBStoreEngine store, MetaType<?> metaDataType, DataType<?> dataType,
-                       int timeoutMillis) {
-        this.db = db;
-        this.storeEngine = store;
-        this.mdbStore = store.getMdbStore();
+    public MDBTxEngine(MDBStore store, MetaType<?> metaDataType, DataType<?> dataType, int timeoutMillis) {
+        this.mdbStore = store;
         this.metaDataType = metaDataType;
         this.dataType = dataType;
         this.timeoutMillis = timeoutMillis;
@@ -167,7 +157,34 @@ public class MDBTxEngine implements TxEngine {
         } else if (e instanceof MDBStore.SavepointInvalidException) {
             throw DbException.get(ErrorCode.INVALID_TRANSACTION_STATE, e, e.getMessage());
         } else {
-            return this.storeEngine.convertLmdbException(e);
+            return convertLmdbException(e, this.mdbStore.getFileName());
+        }
+    }
+
+    /**
+     * Convert a LmdbException to the similar exception used
+     * for the table/sql layers.
+     *
+     * @param e the illegal state exception
+     * @return the database exception
+     */
+    public static DbException convertLmdbException(LmdbException e, String fileName) {
+        if (e instanceof MDBStore.LockTimeoutException) {
+            throw DbException.get(ErrorCode.LOCK_TIMEOUT_1, e, e.getMessage());
+        } else if (e instanceof Dbi.BadValueSizeException) {
+            throw DbException.get(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e, e.getMessage());
+        } else if (e instanceof MDBStore.FileLockedException) {
+            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
+        } if (e instanceof MDBStore.NotOpenException || e instanceof Env.AlreadyClosedException) {
+            throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, fileName);
+        } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
+            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
+        } else if (e instanceof Env.VersionMismatchException) {
+            throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, fileName);
+        } else if (e instanceof Env.FileInvalidException || e instanceof LmdbNativeException.PageCorruptedException) {
+            throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, fileName);
+        } else {
+            throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
         }
     }
 
@@ -403,7 +420,10 @@ public class MDBTxEngine implements TxEngine {
             return this;
         }
 
-        private void registerDataType(DataType<?> dataType) {
+        private void registerDataType(MDBStore store, DataType<?> dataType) {
+            if (store.isReadOnly()) {
+                return;
+            }
             String key = getDataTypeRegistrationKey(dataType);
             this.typeRegistry.putIfAbsent(key, dataType);
         }
@@ -412,14 +432,27 @@ public class MDBTxEngine implements TxEngine {
             return Integer.toHexString(Objects.hashCode(dataType));
         }
 
+        static String convertDataTypeRegistrationKey(Object regKey) {
+            if (regKey == null) {
+                return null;
+            } else if (regKey instanceof Integer) {
+                return Integer.toHexString(((Integer)regKey));
+            } else if (regKey instanceof String) {
+                return (String) regKey;
+            } else {
+                String s = "Unknown data type registration key: "+ regKey;
+                throw DbException.getInternalError(s);
+            }
+        }
+
         @SuppressWarnings("unchecked")
         @Override
         public MDBMap.DefaultMap<K,V> create(MDBStore store, Map<String, Object> config) {
             DataType<K> keyType = getKeyType();
             if (keyType == null) {
-                String keyTypeKey = (String) config.remove("key");
+                String keyTypeKey = convertDataTypeRegistrationKey(config.remove("key"));
                 if (keyTypeKey != null) {
-                    keyType = (DataType<K>)typeRegistry.get(keyTypeKey);
+                    keyType = (DataType<K>)this.typeRegistry.get(keyTypeKey);
                     if (keyType == null) {
                         String m = "Data type with hash "+ keyTypeKey + " can not be found";
                         throw new LmdbException(m);
@@ -427,14 +460,14 @@ public class MDBTxEngine implements TxEngine {
                     setKeyType(keyType);
                 }
             } else {
-                registerDataType(keyType);
+                registerDataType(store, keyType);
             }
 
             DataType<V> valueType = getValueType();
             if (valueType == null) {
-                String valueTypeKey = (String) config.remove("val");
+                String valueTypeKey = convertDataTypeRegistrationKey(config.remove("val"));
                 if (valueTypeKey != null) {
-                    valueType = (DataType<V>)typeRegistry.get(valueTypeKey);
+                    valueType = (DataType<V>)this.typeRegistry.get(valueTypeKey);
                     if (valueType == null) {
                         String m = "Data type with hash "+ valueTypeKey + " can not be found";
                         throw new LmdbException(m);
@@ -442,16 +475,16 @@ public class MDBTxEngine implements TxEngine {
                     setValueType(valueType);
                 }
             } else {
-                registerDataType(valueType);
+                registerDataType(store, valueType);
             }
 
             if (getKeyType() == null) {
-                setKeyType(defaultDataType);
-                registerDataType(getKeyType());
+                setKeyType(this.defaultDataType);
+                registerDataType(store, getKeyType());
             }
             if (getValueType() == null) {
-                setValueType(defaultDataType);
-                registerDataType(getValueType());
+                setValueType(this.defaultDataType);
+                registerDataType(store, getValueType());
             }
 
             config.put("store", store);
@@ -473,12 +506,12 @@ public class MDBTxEngine implements TxEngine {
 
             TMVMap(Map<String, Object> config, DataType<K> keyType, DataType<V> valueType) {
                 super(config, keyType, valueType);
-                type = (String)config.get("type");
+                this.type = (String)config.get("type");
             }
 
             private TMVMap(DefaultMap<K, V> source) {
                 super(source);
-                type = source.getType();
+                this.type = source.getType();
             }
 
             @Override
@@ -488,17 +521,9 @@ public class MDBTxEngine implements TxEngine {
 
             @Override
             public String getType() {
-                return type;
+                return this.type;
             }
 
-            @Override
-            protected String asString(String name) {
-                StringBuilder buff = new StringBuilder();
-                buff.append(super.asString(name));
-                DataUtils.appendMap(buff, "key", getDataTypeRegistrationKey(getKeyType()));
-                DataUtils.appendMap(buff, "val", getDataTypeRegistrationKey(getValueType()));
-                return buff.toString();
-            }
         }
     }
 

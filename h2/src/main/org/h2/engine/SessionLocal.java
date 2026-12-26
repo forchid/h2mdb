@@ -214,6 +214,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     private ArrayList<ValueLob> temporaryLobs;
 
     private Tx transaction;
+    private boolean txLobStorageBound;
     private final AtomicReference<State> state = new AtomicReference<>(State.INIT);
     private long startStatement = -1;
 
@@ -715,6 +716,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     public void unbindLobStorage() {
+        this.txLobStorageBound = false;
         SessionBindable storage = this.bindableLobStorage;
         if (storage != null) {
             storage.unbindSession(this);
@@ -764,7 +766,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
             analyzeTables();
         } finally {
-            if (bindOk || !this.autoCommit) {
+            if (bindOk || this.txLobStorageBound) {
                 unbindLobStorage();
             }
         }
@@ -914,7 +916,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         rollbackTo(null, true);
         this.idsToRelease = null;
         try {
-            if (!this.autoCommit) {
+            if (this.txLobStorageBound) {
                 unbindLobStorage();
             }
             boolean modified = cleanTempTables(false);
@@ -1502,6 +1504,12 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             return false;
         }
 
+        Tx tx = this.transaction;
+        if (tx == null) {
+            return true;
+        }
+        tx.decRefCount();
+
         boolean autoCommit = getAutoCommit();
         finishTransaction(true);
         if (!autoCommit && getAutoCommit()) {
@@ -1874,9 +1882,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             }
             transaction = store.begin(this, this.lockTimeout, id, isolationLevel, this.readOnly);
             startStatement = -1;
-            if (!this.autoCommit) {
-                tryBindLobStorage();
-            }
+            this.txLobStorageBound = tryBindLobStorage();
         }
         return transaction;
     }

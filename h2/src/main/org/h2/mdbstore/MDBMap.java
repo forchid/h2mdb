@@ -5,7 +5,6 @@
  */
 package org.h2.mdbstore;
 
-import org.h2.mvstore.DataUtils;
 import org.h2.mvstore.WriteBuffer;
 import org.h2.mvstore.type.BasicDataType;
 import org.h2.mvstore.type.DataType;
@@ -169,27 +168,9 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
 
     public abstract boolean isVolatile();
 
-    /**
-     * Get the map metadata as a string.
-     *
-     * @param name the map name (or null)
-     * @return the string
-     */
-    protected String asString(String name) {
-        StringBuilder buff = new StringBuilder();
-        if (name != null) {
-            DataUtils.appendMap(buff, "name", name);
-        }
-        String type = getType();
-        if (type != null) {
-            DataUtils.appendMap(buff, "type", type);
-        }
-        return buff.toString();
-    }
-
     @Override
     public final String toString() {
-        return asString(getName());
+        return getName();
     }
 
     @Override
@@ -408,7 +389,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
                 }
                 return size;
             } else {
-                return loadSize();
+                return this.store.loadMapSize(this);
             }
         }
 
@@ -417,34 +398,15 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         void saveStateFlags(MDBMap<K,V> map, int stateFlags) {
-            if (isStateMap()) {
-                return;
+            if (!isStateMap()) {
+                this.store.saveMapStateFlags(map, stateFlags);
             }
-
-            long oldState = this.store.loadState(this);
-            long newState = (oldState & (~0xffL)) | (stateFlags & 0xffL);
-            this.store.saveState(map, newState);
         }
 
-        long loadSize() {
-            return this.store.loadState(this) >>> 8;
-        }
-
-        void incrSize(long delta) {
-            if (isStateMap()) {
-                return;
+        void incSize(long delta) {
+            if (!isStateMap()) {
+                this.store.incMapSize(this, delta);
             }
-
-            long oldState = this.store.loadState(this);
-            long size = 0L;
-            if (delta != Long.MIN_VALUE) {
-                size = (oldState >>> 8) + delta;
-            }
-            if (size > 0xffffffffffffffL || size < 0L) {
-                throw new SizeExceededException(this.name, size);
-            }
-            long newState = (size << 8) | (oldState & 0xffL);
-            this.store.saveState(this, newState);
         }
 
         /**
@@ -694,7 +656,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         @Override
         void markDirty(long newEntries) {
             boolean dirty = isDirty();
-            incrSize(newEntries);
+            incSize(newEntries);
             this.store.markDirty(this, !dirty);
             if (!dirty) setDirty();
         }

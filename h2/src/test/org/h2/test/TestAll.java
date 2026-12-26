@@ -1074,6 +1074,7 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
             addTest(new TestMDBAlterTableNotFound());
             addTest(new TestMDBAutoRecompile());
             addTest(new TestMDBBackup());
+            addTest(new TestMDBRunscript());
 
             runAddedTests(1);
         } finally {

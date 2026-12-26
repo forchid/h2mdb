@@ -27,11 +27,7 @@ import org.h2.storage.db.StoreTable;
 import org.h2.store.InDoubtTransaction;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.StringUtils;
-import org.lmdbjava.Dbi;
-import org.lmdbjava.Env;
 import org.lmdbjava.LmdbException;
-
-import static org.lmdbjava.LmdbNativeException.PageCorruptedException;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -93,7 +89,7 @@ public class MDBStoreEngine implements StoreEngine {
                 builder.noSync();
             }
             this.mdbStore = builder.lockTimeout(lockTimeout).open();
-            this.txEngine = new MDBTxEngine(db, this,
+            this.txEngine = new MDBTxEngine(this.mdbStore,
                     new MetaType<>(db, null),
                     new ValueDataType(db, null), lockTimeout);
             failed = false;
@@ -329,23 +325,7 @@ public class MDBStoreEngine implements StoreEngine {
      * @return the database exception
      */
     public DbException convertLmdbException(LmdbException e) {
-        if (e instanceof MDBStore.LockTimeoutException) {
-            throw DbException.get(ErrorCode.LOCK_TIMEOUT_1, e, e.getMessage());
-        } else if (e instanceof Dbi.BadValueSizeException) {
-            throw DbException.get(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e, e.getMessage());
-        } else if (e instanceof MDBStore.FileLockedException) {
-            throw DbException.get(ErrorCode.DATABASE_ALREADY_OPEN_1, e, fileName);
-        } if (e instanceof MDBStore.NotOpenException || e instanceof Env.AlreadyClosedException) {
-            throw DbException.get(ErrorCode.DATABASE_IS_CLOSED, e, this.fileName);
-        } else if (e instanceof Dbi.BadDbiException || e instanceof Dbi.IncompatibleException) {
-            throw DbException.get(ErrorCode.IO_EXCEPTION_1, e, fileName);
-        } else if (e instanceof Env.VersionMismatchException) {
-            throw DbException.get(ErrorCode.FILE_VERSION_ERROR_1, e, this.fileName);
-        } else if (e instanceof Env.FileInvalidException || e instanceof PageCorruptedException) {
-            throw DbException.get(ErrorCode.FILE_CORRUPTED_1, e, this.fileName);
-        } else {
-            throw DbException.get(ErrorCode.GENERAL_ERROR_1, e, e.getMessage());
-        }
+        return MDBTxEngine.convertLmdbException(e, this.fileName);
     }
 
 }

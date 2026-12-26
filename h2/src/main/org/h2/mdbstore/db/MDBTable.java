@@ -218,33 +218,40 @@ public class MDBTable extends StoreTable {
 
     @Override
     public void addRow(SessionLocal session, Row row) {
-        // Here don't use the savepoint or nested tx for its poor perf
-        // in LMDB when batch insertion.
-        List<Index> indexes = this.indexes;
-        int i = 0;
+        boolean newBound = session.tryBindLobStorage();
         try {
-            for (Index index : indexes) {
-                index.add(session, row);
-                ++i;
-            }
-        } catch (Throwable e) {
-            // Here do rollback for handling duplicated key.
+            // Here don't use the savepoint or nested tx for its poor perf
+            // in LMDB when batch insertion.
+            List<Index> indexes = this.indexes;
+            int i = 0;
             try {
-                while (i > 0) {
-                    Index index = indexes.get(--i);
-                    index.remove(session, row);
+                for (Index index : indexes) {
+                    index.add(session, row);
+                    ++i;
                 }
-            } catch (Throwable ex) {
-                // Here can't handle `e` by duplicated key for index
-                // consistency, so must throw `ex` instead of `e`,
-                // then rollback the whole transaction on the top level.
-                ex.addSuppressed(e);
-                throw DbException.convert(ex);
+            } catch (Throwable e) {
+                // Here do rollback for handling duplicated key.
+                try {
+                    while (i > 0) {
+                        Index index = indexes.get(--i);
+                        index.remove(session, row);
+                    }
+                } catch (Throwable ex) {
+                    // Here can't handle `e` by duplicated key for index
+                    // consistency, so must throw `ex` instead of `e`,
+                    // then rollback the whole transaction on the top level.
+                    ex.addSuppressed(e);
+                    throw DbException.convert(ex);
+                }
+                throw DbException.convert(e);
             }
-            throw DbException.convert(e);
+            session.registerTableAsUpdated(this);
+            analyzeIfRequired(session);
+        } finally {
+            if (newBound) {
+                session.unbindLobStorage();
+            }
         }
-        session.registerTableAsUpdated(this);
-        analyzeIfRequired(session);
     }
 
     @Override
