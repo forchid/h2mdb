@@ -489,10 +489,29 @@ public abstract class TestBase {
     public final void testFromMain() throws Exception {
         config.beforeTest();
         try {
-            test();
+            beforeTest();
+            try {
+                test();
+            } finally {
+                afterTest();
+            }
         } finally {
             config.afterTest();
         }
+    }
+
+    /**
+     * The before action for this test only.
+     */
+    protected void beforeTest() {
+
+    }
+
+    /**
+     * The after action for this test only.
+     */
+    protected void afterTest() {
+
     }
 
     /**
