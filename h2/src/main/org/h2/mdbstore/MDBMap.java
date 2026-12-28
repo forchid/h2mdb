@@ -199,6 +199,7 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
     abstract void setStateFlags(int stateFlags);
     abstract void rollbackState();
 
+    abstract boolean isNormal();
     abstract boolean isDeleting();
     abstract void setDeleted();
     abstract boolean isDeleted();
@@ -1010,6 +1011,12 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         @Override
+        boolean isNormal() {
+            int delFlags = STATE_DELETING | STATE_DELETED;
+            return (this.stateFlags & delFlags) == STATE_NORMAL;
+        }
+
+        @Override
         boolean isDeleting() {
             return (this.stateFlags & STATE_DELETING) != 0;
         }
@@ -1625,6 +1632,11 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         @Override
         void rollbackState() {
             this.base.rollbackState();
+        }
+
+        @Override
+        boolean isNormal() {
+            return this.base.isNormal();
         }
 
         @Override

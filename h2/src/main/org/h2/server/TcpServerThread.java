@@ -524,8 +524,8 @@ public class TcpServerThread implements Runnable {
             break;
         }
         case SessionRemote.SESSION_HAS_PENDING_TRANSACTION: {
-            transfer.writeInt(SessionRemote.STATUS_OK).
-                writeInt(session.hasPendingTransaction() ? 1 : 0).flush();
+            boolean has = session.hasPendingTransaction();
+            transfer.writeInt(SessionRemote.STATUS_OK).writeInt(has ? 1 : 0).flush();
             break;
         }
         case SessionRemote.LOB_READ: {

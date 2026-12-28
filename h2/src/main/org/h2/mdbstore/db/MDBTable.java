@@ -218,7 +218,7 @@ public class MDBTable extends StoreTable {
 
     @Override
     public void addRow(SessionLocal session, Row row) {
-        boolean newBound = session.tryBindLobStorage();
+        boolean newBind = session.tryBindLobStorage();
         try {
             // Here don't use the savepoint or nested tx for its poor perf
             // in LMDB when batch insertion.
@@ -248,7 +248,7 @@ public class MDBTable extends StoreTable {
             session.registerTableAsUpdated(this);
             analyzeIfRequired(session);
         } finally {
-            if (newBound) {
+            if (newBind) {
                 session.unbindLobStorage();
             }
         }

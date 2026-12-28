@@ -28,10 +28,12 @@ import java.sql.Timestamp;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.CommandInterface;
 import org.h2.engine.Session;
+import org.h2.engine.SessionLocal;
 import org.h2.engine.SysProperties;
 import org.h2.message.DbException;
 import org.h2.message.TraceObject;
@@ -40,21 +42,7 @@ import org.h2.result.UpdatableRow;
 import org.h2.util.IOUtils;
 import org.h2.util.LegacyDateTimeUtils;
 import org.h2.util.StringUtils;
-import org.h2.value.CompareMode;
-import org.h2.value.DataType;
-import org.h2.value.Value;
-import org.h2.value.ValueBigint;
-import org.h2.value.ValueBoolean;
-import org.h2.value.ValueDouble;
-import org.h2.value.ValueInteger;
-import org.h2.value.ValueNull;
-import org.h2.value.ValueNumeric;
-import org.h2.value.ValueReal;
-import org.h2.value.ValueSmallint;
-import org.h2.value.ValueTinyint;
-import org.h2.value.ValueToObjectConverter;
-import org.h2.value.ValueVarbinary;
-import org.h2.value.ValueVarchar;
+import org.h2.value.*;
 
 /**
  * Represents a result set.
@@ -280,7 +268,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public String getString(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getString", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getString();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> val.getString());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -298,7 +287,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public String getString(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getString", columnLabel);
-            return get(getColumnIndex(columnLabel)).getString();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> val.getString());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1205,7 +1195,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public byte[] getBytes(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getBytes", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getBytes();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> v.getBytes());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1223,7 +1214,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public byte[] getBytes(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getBytes", columnLabel);
-            return get(getColumnIndex(columnLabel)).getBytes();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> v.getBytes());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1241,7 +1233,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public InputStream getBinaryStream(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getBinaryStream", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getInputStream();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> val.getInputStream());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1259,7 +1252,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public InputStream getBinaryStream(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getBinaryStream", columnLabel);
-            return get(getColumnIndex(columnLabel)).getInputStream();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> val.getInputStream());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1375,7 +1369,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public InputStream getAsciiStream(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getAsciiStream", columnIndex);
-            String s = get(checkColumnIndex(columnIndex)).getString();
+            Value v = get(checkColumnIndex(columnIndex));
+            String s = tryBindLobStorage(v, (val, lob) -> val.getString());
             return s == null ? null : IOUtils.getInputStreamFromString(s);
         } catch (Exception e) {
             throw logAndConvert(e);
@@ -1394,7 +1389,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public InputStream getAsciiStream(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getAsciiStream", columnLabel);
-            String s = get(getColumnIndex(columnLabel)).getString();
+            Value v = get(getColumnIndex(columnLabel));
+            String s = tryBindLobStorage(v, (val, lob) -> val.getString());
             return IOUtils.getInputStreamFromString(s);
         } catch (Exception e) {
             throw logAndConvert(e);
@@ -1413,7 +1409,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public Reader getCharacterStream(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getCharacterStream", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getReader();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> val.getReader());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -1431,7 +1428,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public Reader getCharacterStream(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getCharacterStream", columnLabel);
-            return get(getColumnIndex(columnLabel)).getReader();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> val.getReader());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -3568,11 +3566,42 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
      */
     public Value getInternal(int columnIndex) {
         checkOnValidRow();
-        Value[] list;
+        Value[] row, list;
         if (patchedRows == null || (list = patchedRows.get(result.getRowId())) == null) {
             list = result.currentRow();
         }
-        return list[columnIndex - 1];
+        row = list;
+        int pos = columnIndex - 1;
+        return tryBindLobStorage(row[pos], (val, lob) -> {
+            if (lob == null || !lob.isLinkedToTable()) {
+                return val;
+            }
+            ValueLob v2 = lob.copyToResult();
+            if (v2 != lob) {
+                Session session = this.conn.getSession();
+                v2 = session.addTemporaryLob(v2);
+                row[pos] = v2;
+            }
+            return v2;
+        });
+    }
+
+    <R> R tryBindLobStorage(Value v, BiFunction<Value, ValueLob, R> handle) {
+        if (v instanceof ValueLob && this.result.isLazy()) {
+            Session session = this.conn.getSession();
+            if (session instanceof SessionLocal) {
+                SessionLocal local = (SessionLocal) session;
+                boolean newBind = local.tryBindLobStorage();
+                try {
+                    return handle.apply(v, (ValueLob)v);
+                } finally {
+                    if (newBind) {
+                        local.unbindLobStorage();
+                    }
+                }
+            }
+        }
+        return handle.apply(v, null);
     }
 
     private void update(int columnIndex, Value v) {
@@ -4005,7 +4034,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public String getNString(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getNString", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getString();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> val.getString());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -4023,7 +4053,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public String getNString(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getNString", columnLabel);
-            return get(getColumnIndex(columnLabel)).getString();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> val.getString());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -4041,7 +4072,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public Reader getNCharacterStream(int columnIndex) throws SQLException {
         try {
             debugCodeCall("getNCharacterStream", columnIndex);
-            return get(checkColumnIndex(columnIndex)).getReader();
+            Value v = get(checkColumnIndex(columnIndex));
+            return tryBindLobStorage(v, (val, lob) -> val.getReader());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -4059,7 +4091,8 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     public Reader getNCharacterStream(String columnLabel) throws SQLException {
         try {
             debugCodeCall("getNCharacterStream", columnLabel);
-            return get(getColumnIndex(columnLabel)).getReader();
+            Value v = get(getColumnIndex(columnLabel));
+            return tryBindLobStorage(v, (val, lob) -> val.getReader());
         } catch (Exception e) {
             throw logAndConvert(e);
         }

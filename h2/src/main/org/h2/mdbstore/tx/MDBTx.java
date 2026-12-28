@@ -258,7 +258,11 @@ public class MDBTx implements Tx {
 
     @Override
     public boolean hasChanges() {
-        return this.mdbSession.hasChanges();
+        try {
+            return this.mdbSession.hasChanges();
+        } catch (LmdbException e) {
+            throw convertLmdbException(e);
+        }
     }
 
     @Override

@@ -8,6 +8,7 @@ package org.h2.mdbstore;
 import org.h2.mvstore.type.DataType;
 import org.lmdbjava.Cursor;
 import org.lmdbjava.LmdbException;
+import org.lmdbjava.Txn;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -67,8 +68,8 @@ public class MDBSession implements AutoCloseable {
      *
      * @return the write thread name, or null if no.
      */
-    public String getWriter() {
-        Thread t = this.store.writeSem.getWriter();
+    public String getWriteThread() {
+        Thread t = this.store.writeSem.getWriteThread();
         return t == null? null: t.getName();
     }
 
@@ -82,7 +83,11 @@ public class MDBSession implements AutoCloseable {
     }
 
     public boolean hasChanges() {
-        return execute(this.store::isDirty, false);
+        if (this.readOnly || !this.store.writeSem.isHolder(this)) {
+            return false;
+        } else {
+            return execute(this.store::isDirty);
+        }
     }
 
     /**
@@ -178,8 +183,7 @@ public class MDBSession implements AutoCloseable {
      * @param close true if close this session after commit.
      */
     public void commit(boolean close) {
-        boolean xlock = !this.isReadOnly();
-        execute(this.store::commit, true, xlock, close);
+        execute(this.store::commit, true, close);
     }
 
     /**
@@ -195,8 +199,7 @@ public class MDBSession implements AutoCloseable {
      * @param close true if close this session after rollback.
      */
     public void rollback(boolean close) {
-        boolean xlock = !this.readOnly;
-        execute(this.store::rollback, true, xlock, close);
+        execute(this.store::rollback, true, close);
     }
 
     /**
@@ -263,11 +266,7 @@ public class MDBSession implements AutoCloseable {
     }
 
     <R> R execute(Supplier<R> supplier) {
-        return execute(supplier, !this.readOnly);
-    }
-
-    <R> R execute(Supplier<R> supplier, boolean xlock) {
-        if (isWriterSelf()) {
+        if (isWriteThread()) {
             return supplier.get();
         }
 
@@ -277,23 +276,24 @@ public class MDBSession implements AutoCloseable {
         try {
             checkNotClosed();
             boolean failed = true;
+            boolean xlock = !this.readOnly;
             boolean isNew = xlock && tryAcquireWrite();
             try {
                 CompletableFuture<Void> f = runAsync(
                         () -> {
+                            prepare(xlock);
                             try {
-                                prepare(xlock);
                                 res.result = supplier.get();
                             } catch (OutOfMemoryError oom) {
                                 handleOom(oom);
                             } finally {
-                                res.shouldRel = cleanup(xlock);
+                                res.needRelease = cleanup(xlock);
                             }
                         },
                         this.executor);
                 failed = false;
                 f.join();
-                if (res.shouldRel) {
+                if (res.needRelease) {
                     releaseWrite();
                 }
                 return res.result;
@@ -316,12 +316,11 @@ public class MDBSession implements AutoCloseable {
     }
 
     private void execute(Runnable r) {
-        boolean xlock = !this.readOnly;
-        execute(r, false, xlock, false);
+        execute(r, false, false);
     }
 
-    private void execute(Runnable r, boolean isTxOp, boolean xlock, boolean close) {
-        if (isWriterSelf()) {
+    private void execute(Runnable r, boolean isTxOp, boolean close) {
+        if (isWriteThread()) {
             r.run();
             if (close) close();
             return;
@@ -337,25 +336,26 @@ public class MDBSession implements AutoCloseable {
 
             checkNotClosed();
             boolean failed = true;
+            boolean xlock = !this.readOnly;
             boolean isNew = xlock && tryAcquireWrite();
             try {
                 CompletableFuture<Boolean> f = supplyAsync(
                         () -> {
-                            boolean shouldRel;
+                            boolean needClean;
+                            prepare(xlock);
                             try {
-                                prepare(xlock);
                                 r.run();
                             } catch (OutOfMemoryError oom) {
                                 handleOom(oom);
                             } finally {
-                                shouldRel = cleanup(xlock);
+                                needClean = cleanup(xlock);
                             }
-                            return shouldRel;
+                            return needClean;
                         },
                         this.executor);
                 failed = false;
-                boolean shouldRel = f.join();
-                if (shouldRel) {
+                boolean needClean = f.join();
+                if (needClean) {
                     releaseWrite();
                 }
                 if (close) close();
@@ -377,53 +377,76 @@ public class MDBSession implements AutoCloseable {
         }
     }
 
-    private boolean isWriterSelf() {
-        return this.store.writeSem.isWriter();
+    private boolean isWriteThread() {
+        return this.store.writeSem.isWriteThread();
     }
 
     private boolean tryAcquireWrite() {
-        return this.store.writeSem.acquire(this, this.lockTimeout);
+        boolean isNew = this.store.writeSem.acquire(this, this.lockTimeout);
+        this.store.writeSem.setHoldThread(this, Thread.currentThread());
+        return isNew;
     }
 
     private void releaseWrite() {
+        if (this.readOnly) {
+            throw new Txn.ReadWriteRequiredException();
+        }
         this.store.writeSem.release(this);
     }
 
     private void prepare(boolean xlock) {
-        if (this.readOnly) {
-            MDBStore.LocalTxn localTxn = this.txnState;
+        MDBStore.LocalTxn localTxn = this.store.localTxn.get();
+        if (xlock) {
+            // Note that the writer txn must be bound to a platform thread, so here
+            // is different with the reader txn.
             if (localTxn == null) {
-                this.store.begin(true);
-            } else {
-                localTxn.incBinds();
-                this.store.localTxn.set(localTxn);
+                this.store.writeSem.setWriteThread(this, Thread.currentThread());
+                this.store.begin(false);
+            } else if (localTxn.isReadOnly()) {
+                throw new Txn.ReadWriteRequiredException();
             }
         } else {
-            // Note that the writer txn must be bound to a thread, so here
-            // is different with the reader txn.
-            MDBStore.LocalTxn localTxn = this.store.localTxn.get();
-            if (localTxn == null && xlock) {
-                this.store.writeSem.setWriter(this, Thread.currentThread());
-                this.store.begin(false);
+            MDBStore.LocalTxn txnState = this.txnState;
+            if (txnState == null) {
+                if (localTxn != null) {
+                    throw new IllegalStateException("There was a txn in the current thread");
+                }
+                this.store.begin(true);
+            } else if (txnState.isReadOnly()) {
+                if (txnState != localTxn && localTxn != null) {
+                    throw new IllegalStateException("Another txn existing in the same thread");
+                }
+                txnState.incBinds();
+                this.store.localTxn.set(txnState);
+            } else {
+                throw new Txn.ReadOnlyRequiredException();
             }
         }
     }
 
-    private void handleOom(OutOfMemoryError oom) {
-        if (!this.readOnly) this.store.rollback();
-        throw oom;
-    }
-
     private boolean cleanup(boolean xlock) {
-        MDBStore.LocalTxn txnState = this.store.localTxn.get();
-        if (this.readOnly) {
-            if (txnState != null && txnState.decBinds() == 0) {
-                this.store.localTxn.remove();
+        MDBStore.LocalTxn localTxn = this.store.localTxn.get();
+        if (xlock) {
+            if (localTxn != null && localTxn.isReadOnly()) {
+                throw new Txn.ReadWriteRequiredException();
             }
-            this.txnState = txnState;
-            return false;
+            return localTxn == null;
         } else {
-            return xlock && txnState == null;
+            if (localTxn != null) {
+                MDBStore.LocalTxn txnState = this.txnState;
+                if (txnState != null && txnState != localTxn) {
+                    throw new IllegalStateException("There is another txn in the same thread");
+                }
+                if (localTxn.isReadOnly()) {
+                    if (localTxn.decBinds() == 0) {
+                        this.store.localTxn.remove();
+                    }
+                } else {
+                    throw new Txn.ReadOnlyRequiredException();
+                }
+            }
+            this.txnState = localTxn;
+            return false;
         }
     }
 
@@ -431,6 +454,11 @@ public class MDBSession implements AutoCloseable {
         if (this.closed) {
             throw new MDBSessionClosedException(this + " closed");
         }
+    }
+
+    private void handleOom(OutOfMemoryError oom) {
+        if (!this.readOnly) this.store.rollback();
+        throw oom;
     }
 
     public static class MDBSessionClosedException extends LmdbException {
@@ -451,7 +479,7 @@ public class MDBSession implements AutoCloseable {
 
     private static class ExecuteResult<R> {
         R result;
-        boolean shouldRel;
+        boolean needRelease;
     }
 
     public static class SessionCursor<K, V> extends MDBCursor<K, V> implements Iterator<K> {
@@ -829,6 +857,11 @@ public class MDBSession implements AutoCloseable {
         @Override
         void rollbackState() {
             this.session.execute(this.map::rollbackState);
+        }
+
+        @Override
+        boolean isNormal() {
+            return this.session.execute(this.map::isNormal);
         }
 
         @Override

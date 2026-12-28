@@ -346,8 +346,17 @@ public final class FunctionAlias extends UserDefinedFunction {
             if (Value.class.isAssignableFrom(method.getReturnType())) {
                 return (Value) returnValue;
             }
-            return ValueToObjectConverter.objectToValue(session, returnValue, dataType.getValueType())
-                    .convertTo(dataType, session);
+
+            boolean newBind = session.tryBindLobStorage();
+            try {
+                return ValueToObjectConverter
+                        .objectToValue(session, returnValue, dataType.getValueType())
+                        .convertTo(dataType, session);
+            } finally {
+                if (newBind) {
+                    session.unbindLobStorage();
+                }
+            }
         }
 
         /**

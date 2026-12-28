@@ -87,6 +87,7 @@ public class MDBStore implements AutoCloseable {
     private volatile long nextSavepoint;
     private volatile long txCounter;
     private final Semaphore openMapSem = new Semaphore(1);
+    private volatile Thread openMapThread;
     private final long lockTimeout;
     private final ConcurrentMap<String, MDBMap<?, ?>> sharedMaps = new ConcurrentHashMap<>();
 
@@ -540,7 +541,7 @@ public class MDBStore implements AutoCloseable {
         boolean readOnly = tx.isReadOnly();
         try {
             tx.close();
-            boolean isWriter = this.writeSem.isWriter();
+            boolean isWriteThread = this.writeSem.isWriteThread();
             while (mapIterator != null && mapIterator.hasNext()) {
                 Map.Entry<String, MDBMap<?, ?>> item = mapIterator.next();
                 String name = item.getKey();
@@ -548,7 +549,7 @@ public class MDBStore implements AutoCloseable {
                 if (map.isDeleting()) {
                     // Remove it, because its types may be different when next opening.
                     // Here only the read-write txn reached.
-                    if (isWriter) {
+                    if (isWriteThread) {
                         this.sharedMaps.remove(name);
                         map.setDeleted();
                     }
@@ -556,7 +557,7 @@ public class MDBStore implements AutoCloseable {
                     // An opening map(include volatile new map) into shared.
                     this.sharedMaps.put(name, map);
                 }
-                if (isWriter) {
+                if (isWriteThread) {
                     map.cleanDirty();
                 }
                 mapIterator.remove();
@@ -584,11 +585,11 @@ public class MDBStore implements AutoCloseable {
                 if (!local.maps.isEmpty()) {
                     Iterator<Map.Entry<String, MDBMap<?, ?>>> mapIterator;
                     mapIterator = local.maps.entrySet().iterator();
-                    boolean isWriter = this.writeSem.isWriter();
+                    boolean isWriteThread = this.writeSem.isWriteThread();
                     while (mapIterator.hasNext()) {
                         Map.Entry<String, MDBMap<?, ?>> item = mapIterator.next();
                         MDBMap<?, ?> map = item.getValue();
-                        if (isWriter) {
+                        if (isWriteThread) {
                             map.rollbackState();
                         }
                         mapIterator.remove();
@@ -604,7 +605,9 @@ public class MDBStore implements AutoCloseable {
         LocalTxn local = this.localTxn.get();
         if (local != null) {
             if (local.openSem != null) {
+                this.openMapThread = null;
                 local.openSem.release();
+                local.openSem = null;
             }
             this.localTxn.remove();
         }
@@ -665,12 +668,12 @@ public class MDBStore implements AutoCloseable {
     public boolean hasMap(String name) {
         checkNotClosed();
         MDBMap<?, ?> map = getLocalMap(name);
-        if (map != null && !map.isDeleting()) {
+        if (map != null && map.isNormal()) {
             return true;
         }
 
         map = this.sharedMaps.get(name);
-        if (map != null && !map.isDeleting() && !map.isDeleted()) {
+        if (map != null && map.isNormal()) {
             return true;
         }
 
@@ -742,6 +745,13 @@ public class MDBStore implements AutoCloseable {
             Semaphore sem = null;
             try {
                 if (local.openSem == null) {
+                    if (this.openMapThread == Thread.currentThread()) {
+                        // Multi-sessions try to open a new map in the same thread.
+                        String t = Thread.currentThread().getName();
+                        String s = "The transaction tries to acquire the open map lock that " +
+                                "acquired by another transaction in the same thread " + t;
+                        throw new StoreDeadlockException(s);
+                    }
                     sem = this.openMapSem;
                     long timeout = this.lockTimeout;
                     if (timeout <= 0) {
@@ -802,6 +812,11 @@ public class MDBStore implements AutoCloseable {
 
             if (sem != null) {
                 local.openSem = sem;
+                if (local.root.isReadOnly()) {
+                    this.openMapThread = Thread.currentThread();
+                } else {
+                    this.openMapThread = this.writeSem.getHoldThread();
+                }
             }
             if (!isShared && !internal) {
                 byte[] state = this.mapStates.get(name);
@@ -814,7 +829,7 @@ public class MDBStore implements AutoCloseable {
                     map.setStateFlags(stateFlags);
                     if (map.isVolatile()) {
                         if (readOnly) {
-                            if (!map.isEmpty()) map.setLocal(true);
+                            map.setLocal(!map.isEmpty());
                         } else {
                             map.clear();
                         }
@@ -923,9 +938,9 @@ public class MDBStore implements AutoCloseable {
     <K, V> void incMapSize(MDBMap<K,V> map, long delta) {
         byte[] oldState = loadState(map);
         StateMapFormat f = getStateMapFormat(oldState);
-        long size = f.getMapSize(oldState);
+        long size = 0L;
         if (delta != Long.MIN_VALUE) {
-            size += delta;
+            size = f.getMapSize(oldState) + delta;
         }
         if (size < 0L) {
             throw new MDBMap.SizeExceededException(map.getName(), size);
@@ -1378,6 +1393,10 @@ public class MDBStore implements AutoCloseable {
             return --this.binds;
         }
 
+        boolean isReadOnly() {
+            return this.root.isReadOnly();
+        }
+
         WriteBuffer buffer() {
             if (this.buffer == null) {
                 return this.buffer = new WriteBuffer(1024);
@@ -1553,7 +1572,8 @@ public class MDBStore implements AutoCloseable {
 
         // The holder is a MDBSession or a thread.
         private volatile Object holder;
-        private Thread writer;
+        private volatile Thread holdThread;
+        private Thread writeThread;
         private final Semaphore sem;
 
         private WriteSemaphore() {
@@ -1561,7 +1581,7 @@ public class MDBStore implements AutoCloseable {
         }
 
         boolean heldWriteSem(Object holder) {
-            return isHolder(holder) || isWriter();
+            return isHolder(holder) || isWriteThread();
         }
 
         Object getHolder() {
@@ -1572,16 +1592,32 @@ public class MDBStore implements AutoCloseable {
             return holderUpdater.get(this) == holder;
         }
 
-        boolean isWriter() {
-            return Thread.currentThread() == this.writer;
+        boolean isDeadlock(Object holder) {
+            return !isHolder(holder) && this.holdThread == Thread.currentThread();
         }
 
-        Thread getWriter() {
-            return this.writer;
+        boolean isHoldThread() {
+            return this.holdThread == Thread.currentThread();
         }
 
-        void setWriter(Object holder, Thread writer) {
-            if (heldWriteSem(holder)) this.writer = writer;
+        Thread getHoldThread() {
+            return this.holdThread;
+        }
+
+        void setHoldThread(Object holder, Thread holdThread) {
+            if (heldWriteSem(holder)) this.holdThread = holdThread;
+        }
+
+        boolean isWriteThread() {
+            return this.writeThread == Thread.currentThread();
+        }
+
+        Thread getWriteThread() {
+            return this.writeThread;
+        }
+
+        void setWriteThread(Object holder, Thread writeThread) {
+            if (heldWriteSem(holder)) this.writeThread = writeThread;
         }
 
         /**
@@ -1597,6 +1633,11 @@ public class MDBStore implements AutoCloseable {
             if (heldWriteSem(holder)) {
                 return false;
             }
+            if (isDeadlock(holder)) {
+                String t = Thread.currentThread().getName();
+                String s = "Another holder "+ holder +" tries to acquire the write lock in the same thread "+ t;
+                throw new StoreDeadlockException(s);
+            }
 
             try {
                 if (timeoutMs <= 0) {
@@ -1607,7 +1648,8 @@ public class MDBStore implements AutoCloseable {
                 }
                 // ok.
                 holderUpdater.set(this, holder);
-                this.writer = (holder instanceof Thread)? (Thread) holder: null;
+                this.holdThread = Thread.currentThread();
+                setWriteThread(holder, holder instanceof Thread ? (Thread) holder: null);
                 return true;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -1617,7 +1659,8 @@ public class MDBStore implements AutoCloseable {
 
         void release(Object holder) {
             if (holderUpdater.compareAndSet(this, holder, null)) {
-                this.writer = null;
+                this.holdThread = null;
+                this.writeThread = null;
                 this.sem.release();
             }
         }
@@ -1652,6 +1695,14 @@ public class MDBStore implements AutoCloseable {
 
         StoreInterruptedException(String message, InterruptedException cause) {
             super(message, cause);
+        }
+
+    }
+
+    public static class StoreDeadlockException extends LmdbException {
+
+        StoreDeadlockException(String message) {
+            super(message);
         }
 
     }

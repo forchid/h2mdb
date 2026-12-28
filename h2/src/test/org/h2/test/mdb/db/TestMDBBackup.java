@@ -34,6 +34,7 @@ public class TestMDBBackup extends TestMDBDb {
         TestBase test = TestBase.createCaller().init();
         test.config.big = true;
         test.config.lazy = true;
+        test.config.networked = false;
         test.testFromMain();
     }
 

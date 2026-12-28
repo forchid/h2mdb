@@ -53,14 +53,7 @@ import org.h2.result.ResultInterface;
 import org.h2.store.LobStorageInterface;
 import org.h2.util.CloseWatcher;
 import org.h2.util.TimeZoneProvider;
-import org.h2.value.CompareMode;
-import org.h2.value.Value;
-import org.h2.value.ValueInteger;
-import org.h2.value.ValueNull;
-import org.h2.value.ValueTimestampTimeZone;
-import org.h2.value.ValueToObjectConverter;
-import org.h2.value.ValueVarbinary;
-import org.h2.value.ValueVarchar;
+import org.h2.value.*;
 
 /**
  * Represents a connection (session) to a database.
@@ -1786,25 +1779,25 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
                 session.addTemporaryLob(lobStorage.createClob(x, maxLength)));
     }
 
-    private Value createLob(Function<LobStorageInterface, Value> doCreate) throws SQLException {
+    private ValueLob createLob(Function<LobStorageInterface, ValueLob> doCreate) throws SQLException {
         LobStorageInterface lobStorage = this.session.getDataHandler().getLobStorage();
         if (this.session instanceof SessionLocal) {
+            boolean autoCommit = getAutoCommit();
             SessionLocal local = (SessionLocal) this.session;
-            boolean bindOk = local.tryBindLobStorage();
+            boolean newBind = local.tryBindLobStorage();
+            boolean failed = true;
             try {
-                Value v = doCreate.apply(lobStorage);
-                if (getAutoCommit()) {
-                    boolean failed = true;
-                    try {
-                        commit();
-                        failed = false;
-                    } finally {
-                        if (failed) rollback();
-                    }
+                ValueLob v = doCreate.apply(lobStorage);
+                if (autoCommit) {
+                    commit();
                 }
+                failed = false;
                 return v;
             } finally {
-                if (bindOk) {
+                if (autoCommit && failed) {
+                    rollback();
+                }
+                if (newBind) {
                     local.unbindLobStorage();
                 }
             }

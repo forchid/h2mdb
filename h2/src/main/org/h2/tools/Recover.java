@@ -645,9 +645,11 @@ public class Recover extends Tool implements DataHandler {
 
     void dumpLobMaps(PrintWriter writer, MDBStore mdb) {
         lobMaps = mdb.hasMap("lobData");
+        mdb.rollback();
         if (!lobMaps) {
             return;
         }
+
         MDBTxEngine txStore = new MDBTxEngine(mdb);
         MDBTx tx = txStore.begin(true);
         try {

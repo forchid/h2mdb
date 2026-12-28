@@ -171,6 +171,8 @@ public class MDBTxEngine implements TxEngine {
     public static DbException convertLmdbException(LmdbException e, String fileName) {
         if (e instanceof MDBStore.LockTimeoutException) {
             throw DbException.get(ErrorCode.LOCK_TIMEOUT_1, e, e.getMessage());
+        } else if (e instanceof MDBStore.StoreDeadlockException) {
+            throw DbException.get(ErrorCode.DEADLOCK_1, e.getMessage());
         } else if (e instanceof Dbi.BadValueSizeException) {
             throw DbException.get(ErrorCode.PROGRAM_LIMIT_EXCEEDED, e, e.getMessage());
         } else if (e instanceof MDBStore.FileLockedException) {

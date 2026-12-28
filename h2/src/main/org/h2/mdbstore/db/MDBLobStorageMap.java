@@ -227,7 +227,8 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
     }
 
     private ValueBlob createBlob(InputStream in) throws IOException {
-        MDBTx tx = getBoundTx();
+        MDBTx tx = getTx(false);
+        boolean failed = true;
         try (MDBStreamStore streamStore = openStreamStore(tx)) {
             byte[] streamStoreId;
             try {
@@ -245,7 +246,13 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
             if (TRACE) {
                 trace("create " + tableId + "/" + lobId);
             }
+            failed = false;
             return lob;
+        } finally {
+            if (!tx.isBound()) {
+                if (failed) tx.rollback();
+                else tx.commit();
+            }
         }
     }
 
@@ -264,36 +271,46 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         final int type = old.getValueType();
         final long oldLobId = lobData.getLobId();
         long octetLength = old.octetLength();
-        MDBTx tx = getBoundTx();
-        MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
-        MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
-        // get source lob
-        final byte[] streamStoreId;
-        if (isTemporaryLob(lobData.getTableId())) {
-            streamStoreId = tempLobMap.get(oldLobId);
-        } else {
-            BlobMeta value = lobMap.get(oldLobId);
-            streamStoreId = value.streamStoreId;
+
+        MDBTx tx = getTx(false);
+        boolean failed = true;
+        try {
+            MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
+            MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
+            // get source lob
+            final byte[] streamStoreId;
+            if (isTemporaryLob(lobData.getTableId())) {
+                streamStoreId = tempLobMap.get(oldLobId);
+            } else {
+                BlobMeta value = lobMap.get(oldLobId);
+                streamStoreId = value.streamStoreId;
+            }
+            // create destination lob
+            final long newLobId = generateLobId();
+            if (isTemporaryLob(tableId)) {
+                tempLobMap.put(newLobId, streamStoreId);
+            } else {
+                BlobMeta value = new BlobMeta(streamStoreId, tableId,
+                        type == Value.CLOB ? old.charLength() : octetLength, 0);
+                lobMap.put(newLobId, value);
+            }
+            BlobReference refMapKey = new BlobReference(streamStoreId, newLobId);
+            openRefMap(tx).put(refMapKey, ValueNull.INSTANCE);
+            LobDataDatabase newLobData = new LobDataDatabase(database, tableId, newLobId);
+            ValueLob lob = type == Value.BLOB ? new ValueBlob(newLobData, octetLength)
+                    : new ValueClob(newLobData, octetLength, old.charLength());
+            if (TRACE) {
+                trace("copy " + lobData.getTableId() + "/" + lobData.getLobId() +
+                        " > " + tableId + "/" + newLobId);
+            }
+            failed = false;
+            return lob;
+        } finally {
+            if (!tx.isBound()) {
+                if (failed) tx.rollback();
+                else tx.commit();
+            }
         }
-        // create destination lob
-        final long newLobId = generateLobId();
-        if (isTemporaryLob(tableId)) {
-            tempLobMap.put(newLobId, streamStoreId);
-        } else {
-            BlobMeta value = new BlobMeta(streamStoreId, tableId,
-                    type == Value.CLOB ? old.charLength() : octetLength, 0);
-            lobMap.put(newLobId, value);
-        }
-        BlobReference refMapKey = new BlobReference(streamStoreId, newLobId);
-        openRefMap(tx).put(refMapKey, ValueNull.INSTANCE);
-        LobDataDatabase newLobData = new LobDataDatabase(database, tableId, newLobId);
-        ValueLob lob = type == Value.BLOB ? new ValueBlob(newLobData, octetLength)
-                : new ValueClob(newLobData, octetLength, old.charLength());
-        if (TRACE) {
-            trace("copy " + lobData.getTableId() + "/" + lobData.getLobId() +
-                    " > " + tableId + "/" + newLobId);
-        }
-        return lob;
     }
 
     @Override
@@ -344,7 +361,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
                 streamStoreId = value.streamStoreId;
             }
             if (streamStoreId == null) {
-                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
+                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId + "... bound?"+ tx.isBound());
             }
             MDBStreamStore streamStore = openStreamStore(tx);
             try {
@@ -376,7 +393,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
             try {
                 while (iter.hasNext()) {
                     long lobId = iter.next();
-                    doRemoveLob(tableId, lobId);
+                    doRemoveLob(tx, tableId, lobId);
                 }
             } finally {
                 IOUtils.closeSilently(iter);
@@ -395,7 +412,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
                 }
             }
             for (long lobId : list) {
-                doRemoveLob(tableId, lobId);
+                doRemoveLob(tx, tableId, lobId);
             }
         }
     }
@@ -405,7 +422,17 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         LobDataDatabase lobData = (LobDataDatabase) lob.getLobData();
         int tableId = lobData.getTableId();
         long lobId = lobData.getLobId();
-        doRemoveLob(tableId, lobId);
+        MDBTx tx = getTx(false);
+        boolean failed = true;
+        try {
+            doRemoveLob(tx, tableId, lobId);
+            failed = false;
+        } finally {
+            if (!tx.isBound()) {
+                if (failed) tx.rollback();
+                else tx.commit();
+            }
+        }
     }
 
     @Override
@@ -413,11 +440,10 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         // ok in MDBStore
     }
 
-    private void doRemoveLob(int tableId, long lobId) {
+    private void doRemoveLob(MDBTx tx, int tableId, long lobId) {
         if (TRACE) {
             trace("remove " + tableId + "/" + lobId);
         }
-        MDBTx tx = getBoundTx();
         MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
         MDBMap<Long, BlobMeta> lobMap = openLobMap(tx);
         MDBMap<BlobReference,Value> refMap = openRefMap(tx);
@@ -502,15 +528,24 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
     MDBTx getTx() {
         MDBTx tx = getBoundTx(false);
         if (tx == null) {
-            return beginReadonly();
+            return begin(true);
         } else {
             return tx;
         }
     }
 
-    MDBTx beginReadonly() {
+    MDBTx getTx(boolean readOnly) {
+        MDBTx tx = getBoundTx(false);
+        if (tx == null || tx.isReadOnly() != readOnly) {
+            return begin(readOnly);
+        } else {
+            return tx;
+        }
+    }
+
+    MDBTx begin(boolean readOnly) {
         MDBStoreEngine storeEngine = (MDBStoreEngine) this.database.getStore();
-        return storeEngine.getTransactionStore().begin(true);
+        return storeEngine.getTransactionStore().begin(readOnly);
     }
 
     MDBTx getBoundTx() {

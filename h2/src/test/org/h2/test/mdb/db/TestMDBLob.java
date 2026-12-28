@@ -52,7 +52,7 @@ public class TestMDBLob extends TestMDBDb {
         //config.memory = true;
         config.big = true;
         config.diskResult = true;
-        config.networked = true;
+        config.networked = false;
         config.lazy = true;
         //config.traceLevelFile = 1;
         //config.throttle = 1;

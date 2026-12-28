@@ -66,6 +66,7 @@ public class TestLob extends TestDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         TestAll config = test.config;
+        config.networked = true;
 //        config.memory = true;
 //        test.config.big = true;
 //        config.cipher = "AES";

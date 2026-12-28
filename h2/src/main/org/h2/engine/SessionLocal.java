@@ -214,7 +214,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     private ArrayList<ValueLob> temporaryLobs;
 
     private Tx transaction;
-    private boolean txLobStorageBound;
+    private boolean statLobStorageBound;
     private final AtomicReference<State> state = new AtomicReference<>(State.INIT);
     private long startStatement = -1;
 
@@ -716,7 +716,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     }
 
     public void unbindLobStorage() {
-        this.txLobStorageBound = false;
+        this.statLobStorageBound = false;
         SessionBindable storage = this.bindableLobStorage;
         if (storage != null) {
             storage.unbindSession(this);
@@ -737,7 +737,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             return;
         }
 
-        boolean bindOk = tryBindLobStorage();
+        boolean newBind = tryBindLobStorage();
         try {
             boolean committed = false;
             try {
@@ -766,7 +766,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
             analyzeTables();
         } finally {
-            if (bindOk || this.txLobStorageBound) {
+            if (newBind) {
                 unbindLobStorage();
             }
         }
@@ -916,9 +916,6 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         rollbackTo(null, true);
         this.idsToRelease = null;
         try {
-            if (this.txLobStorageBound) {
-                unbindLobStorage();
-            }
             boolean modified = cleanTempTables(false);
             if (this.autoCommitAtTransactionEnd) {
                 this.autoCommit = true;
@@ -1522,18 +1519,27 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         if (isOpen() && !finishTransactionIfNonTransactional(cmd) && commitIfAutoCommit) {
             tryFinishTransactionWhenAutoCommit();
         }
+        if (this.statLobStorageBound) {
+            unbindLobStorage();
+        }
     }
 
     public void tryFinishTransactionWhenClose(ResultInterface result) {
-        if (!result.isLazy() || result.isClosed() || !isOpen()) {
-            return;
-        }
-
-        lock();
         try {
-            tryFinishTransactionWhenAutoCommit();
+            if (!result.isLazy() || result.isClosed() || !isOpen()) {
+                return;
+            }
+
+            lock();
+            try {
+                tryFinishTransactionWhenAutoCommit();
+            } finally {
+                unlock();
+            }
         } finally {
-            unlock();
+            if (this.statLobStorageBound) {
+                unbindLobStorage();
+            }
         }
     }
 
@@ -1882,7 +1888,6 @@ public final class SessionLocal extends Session implements RollbackListener, Com
             }
             transaction = store.begin(this, this.lockTimeout, id, isolationLevel, this.readOnly);
             startStatement = -1;
-            this.txLobStorageBound = tryBindLobStorage();
         }
         return transaction;
     }
@@ -1962,6 +1967,9 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         startStatement = -1;
         if (command != null) {
             setCurrentCommand(command, false);
+        }
+        if (!this.statLobStorageBound) {
+            this.statLobStorageBound = tryBindLobStorage();
         }
     }
 
@@ -2392,15 +2400,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     public Session setThreadLocalSession() {
         Session oldSession = THREAD_LOCAL_SESSION.get();
         THREAD_LOCAL_SESSION.set(this);
-        tryBindLobStorage();
         return oldSession;
     }
 
     @Override
     public void resetThreadLocalSession(Session oldSession) {
-        if (this.autoCommit) {
-            unbindLobStorage();
-        }
         if (oldSession == null) {
             THREAD_LOCAL_SESSION.remove();
         } else {

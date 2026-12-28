@@ -292,8 +292,13 @@ public class TestMDBTransaction extends TestMDBDb {
         conn2 = getConnection("transaction");
         try {
             conn2.setAutoCommit(false);
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
-                    execute("select " + expressions + " from test for update");
+            if (this.config.networked) {
+                assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
+                        execute("select " + expressions + " from test for update");
+            } else {
+                assertThrows(ErrorCode.DEADLOCK_1, conn2.createStatement()).
+                        execute("select " + expressions + " from test for update");
+            }
         } finally {
             conn2.close();
         }
@@ -305,10 +310,17 @@ public class TestMDBTransaction extends TestMDBDb {
         conn2 = getConnection("transaction");
         try {
             conn2.setAutoCommit(false);
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
-                    execute("select * from test for update");
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
-                    execute("select * from test2 for update");
+            if (this.config.networked) {
+                assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
+                        execute("select * from test for update");
+                assertThrows(ErrorCode.LOCK_TIMEOUT_1, conn2.createStatement()).
+                        execute("select * from test2 for update");
+            } else {
+                assertThrows(ErrorCode.DEADLOCK_1, conn2.createStatement()).
+                        execute("select * from test for update");
+                assertThrows(ErrorCode.DEADLOCK_1, conn2.createStatement()).
+                        execute("select * from test2 for update");
+            }
         } finally {
             conn2.close();
         }
@@ -333,10 +345,17 @@ public class TestMDBTransaction extends TestMDBDb {
                 conn2.setAutoCommit(false);
                 Statement stat2 = conn2.createStatement();
                 // One write, multiple read in LMDB.
-                assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat2).
-                        execute("update test set name = 'Welt' where id = 2");
-                assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat2).
-                        execute("update test set name = 'Hallo' where id = 1");
+                if (this.config.networked) {
+                    assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat2).
+                            execute("update test set name = 'Welt' where id = 2");
+                    assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat2).
+                            execute("update test set name = 'Hallo' where id = 1");
+                } else {
+                    assertThrows(ErrorCode.DEADLOCK_1, stat2).
+                            execute("update test set name = 'Welt' where id = 2");
+                    assertThrows(ErrorCode.DEADLOCK_1, stat2).
+                            execute("update test set name = 'Hallo' where id = 1");
+                }
             }
         }
     }
@@ -472,7 +491,8 @@ public class TestMDBTransaction extends TestMDBDb {
             long n1 = System.nanoTime();
             stat2.execute("SELECT * FROM TEST WHERE ID = 1 FOR UPDATE");
             // Note that row level lock not supported in LMDB.
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat1)
+            int errorCode = this.config.networked? ErrorCode.LOCK_TIMEOUT_1: ErrorCode.DEADLOCK_1;
+            assertThrows(errorCode, stat1)
                     .executeQuery("SELECT * FROM TEST ORDER BY ID FOR UPDATE SKIP LOCKED");
             long n2 = System.nanoTime();
             if (n2 - n1 > 5_000_000_000L) {
@@ -481,13 +501,13 @@ public class TestMDBTransaction extends TestMDBDb {
             conn1.commit();
 
             n1 = System.nanoTime();
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat1)
+            assertThrows(errorCode, stat1)
                     .executeQuery("SELECT * FROM TEST FOR UPDATE NOWAIT");
             n2 = System.nanoTime();
             if (n2 - n1 > 5_000_000_000L) {
                 fail("FOR UPDATE NOWAIT is too slow");
             }
-            assertThrows(ErrorCode.LOCK_TIMEOUT_1, stat1)
+            assertThrows(errorCode, stat1)
                     .executeQuery("SELECT * FROM TEST FOR UPDATE WAIT 0.001");
             n1 = System.nanoTime();
             if (n1 - n2 > 5_000_000_000L) {
@@ -508,11 +528,11 @@ public class TestMDBTransaction extends TestMDBDb {
                 stat1.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, \"VALUE\" BOOLEAN) AS "
                         + "SELECT X, FALSE FROM GENERATE_SERIES(1, " + count + ')');
                 conn1.commit();
-                stat1.executeQuery("SELECT * FROM TEST").close();
                 final int[] r = new int[1];
                 Thread t = new Thread(() -> {
                     int sum = 0;
                     try {
+                        stat1.executeQuery("SELECT * FROM TEST").close();
                         PreparedStatement prep = conn1.prepareStatement(
                                 "UPDATE TEST SET \"VALUE\" = TRUE WHERE ID = ? AND NOT \"VALUE\"");
                         for (int i = 1; i <= count; i++) {
@@ -563,11 +583,11 @@ public class TestMDBTransaction extends TestMDBDb {
                 stat1.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, \"VALUE\" BOOLEAN) AS "
                         + "SELECT X, FALSE FROM GENERATE_SERIES(1, " + count + ')');
                 conn1.commit();
-                stat1.executeQuery("SELECT * FROM TEST").close();
                 final int[] r = new int[1];
                 Thread t = new Thread(() -> {
                     int sum = 0;
                     try {
+                        stat1.executeQuery("SELECT * FROM TEST").close();
                         PreparedStatement prep = conn1.prepareStatement(
                                 "MERGE INTO TEST T USING (SELECT ?1::INT X) S ON T.ID = S.X AND NOT T.\"VALUE\""
                                         + " WHEN MATCHED THEN UPDATE SET T.\"VALUE\" = TRUE"
@@ -629,12 +649,12 @@ public class TestMDBTransaction extends TestMDBDb {
                 stat1.execute("CREATE TABLE TEST(ID INT PRIMARY KEY, \"VALUE\" BOOLEAN) AS "
                         + "SELECT X, FALSE FROM GENERATE_SERIES(1, " + count + ')');
                 conn1.commit();
-                stat1.executeQuery("SELECT * FROM TEST").close();
 
                 final int[] r = new int[1];
                 Thread t = new Thread(() -> {
                     int sum = 0;
                     try {
+                        stat1.executeQuery("SELECT * FROM TEST").close();
                         PreparedStatement prep = conn1.prepareStatement(sql1);
                         for (int i = 1; i <= count; i++) {
                             prep.setInt(1, i);

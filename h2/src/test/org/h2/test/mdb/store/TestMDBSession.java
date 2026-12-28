@@ -45,10 +45,14 @@ public class TestMDBSession extends TestMDBBase {
     }
 
     @Override
+    public boolean isEnabled() {
+        return !config.networked && !config.lazy;
+    }
+
+    @Override
     public void test() throws Exception {
-        if (config.networked) {
-            return;
-        }
+        testDeadlockCheck1();
+        testDeadlockCheck2();
 
         testRemoveMapCommit();
         testRemoveMapRollback();
@@ -90,6 +94,64 @@ public class TestMDBSession extends TestMDBBase {
 
         // longer running tests
         testLargerThan2G();
+    }
+
+    private void testDeadlockCheck1() {
+        String fileName = prepareFile("testDeadlock1");
+        try (MDBStore store = MDBStore.open(fileName);
+             MDBSession s = store.openSession(false)) {
+            Map<Integer, String> map = s.openMap("test");
+            map.put(1, "Hello");
+            s.commit();
+
+            // Start a new writer tx.
+            map.put(2, "World");
+            // Open readOnly tx ok in the current thread.
+            try (MDBSession reader = store.openSession(true)) {
+                Map<Integer, String> map2 = reader.openMap("test");
+                assertEquals("Hello", map2.get(1));
+            }
+
+            // Start another new writer tx in the current thread!
+            // Deadlock will happen.
+            try (MDBSession writer = store.openSession(false)) {
+                try {
+                    writer.openMap("test");
+                    fail();
+                } catch (MDBStore.StoreDeadlockException ignore) {
+                    // NOOP
+                }
+            }
+        }
+    }
+
+    private void testDeadlockCheck2() {
+        String fileName = prepareFile("testDeadlock2");
+        try (MDBStore store = MDBStore.open(fileName);
+             MDBSession s = store.openSession(false)) {
+            Map<Integer, String> map = s.openMap("test");
+            map.put(1, "Hello");
+            // Not commit or rollback the new map opener, then
+            // deadlock will happen in the readOnly session.
+            try (MDBSession reader = store.openSession(true)) {
+                try {
+                    reader.openMap("test");
+                    fail();
+                } catch (MDBStore.StoreDeadlockException ignore) {
+                    // Expected
+                }
+            }
+
+            // Deadlock will happen in the readWrite session.
+            try (MDBSession writer = store.openSession(false)) {
+                try {
+                    writer.openMap("test");
+                    fail();
+                } catch (MDBStore.StoreDeadlockException ignore) {
+                    // Expected
+                }
+            }
+        }
     }
 
     private void testSavepoint(int level) {
@@ -1480,7 +1542,7 @@ public class TestMDBSession extends TestMDBBase {
         try (MDBStore store = MDBStore.open(fileName);
              MDBSession session = store.openSession()) {
             long sp = session.setSavepoint();
-            String name = session.getWriter();
+            String name = session.getWriteThread();
             try {
                 session.rollbackToSavepoint(-1);
                 fail();
@@ -1489,7 +1551,7 @@ public class TestMDBSession extends TestMDBBase {
                 session.rollback();
                 session.openMap("test-a");
                 assertTrue(name != null);
-                assertEquals(name, session.getWriter());
+                assertEquals(name, session.getWriteThread());
             }
 
             try {
@@ -1500,7 +1562,7 @@ public class TestMDBSession extends TestMDBBase {
                 session.rollback();
                 session.openMap("test-b");
                 assertTrue(name != null);
-                assertEquals(name, session.getWriter());
+                assertEquals(name, session.getWriteThread());
             }
         }
     }
