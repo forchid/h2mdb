@@ -160,7 +160,7 @@ public abstract class JdbcLob extends TraceObject {
         try {
             debugCodeCall("getBinaryStream");
             checkReadable();
-            return value.getInputStream();
+            return this.conn.tryBindLobStorage(this.value, (val,lob) -> val.getInputStream());
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -176,7 +176,7 @@ public abstract class JdbcLob extends TraceObject {
         try {
             debugCodeCall("getCharacterStream");
             checkReadable();
-            return value.getReader();
+            return this.conn.tryBindLobStorage(this.value, (val,lob) -> val.getReader());
         } catch (Exception e) {
             throw logAndConvert(e);
         }

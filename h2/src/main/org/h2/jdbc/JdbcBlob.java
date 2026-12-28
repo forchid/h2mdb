@@ -311,7 +311,8 @@ public final class JdbcBlob extends JdbcLob implements Blob {
                     throw DbException.getInvalidValueException("length", pos);
                 }
             }
-            return value.getInputStream(pos, length);
+            return this.conn.tryBindLobStorage(this.value,
+                    (val, lob)->val.getInputStream(pos, length));
         } catch (Exception e) {
             throw logAndConvert(e);
         }

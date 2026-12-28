@@ -50,12 +50,12 @@ public class TestMDBLob extends TestMDBDb {
         TestAll config = test.config;
         //config.traceTest = true;
         //config.memory = true;
-        config.big = true;
+        config.big = false;
         config.diskResult = true;
         config.networked = false;
-        config.lazy = true;
+        config.lazy = false;
         //config.traceLevelFile = 1;
-        //config.throttle = 1;
+        config.throttle = 1;
 
         test.trace(config.toString());
         for (int i = 0; i < 2; i++) {
@@ -884,7 +884,6 @@ public class TestMDBLob extends TestMDBDb {
     private void testLobHibernate() throws Exception {
         deleteDb("lob");
         try (Connection conn0 = reconnect(null)) {
-
             conn0.getAutoCommit();
             conn0.setAutoCommit(false);
             DatabaseMetaData dbMeta0 = conn0.getMetaData();

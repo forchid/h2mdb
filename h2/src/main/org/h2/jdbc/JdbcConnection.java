@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -1803,6 +1804,23 @@ public class JdbcConnection extends TraceObject implements Connection, CastDataP
             }
         } else {
             return doCreate.apply(lobStorage);
+        }
+    }
+
+    <R> R tryBindLobStorage(Value v, BiFunction<Value, ValueLob, R> handle) {
+        Session session = getSession();
+        if (v instanceof ValueLob && session instanceof SessionLocal) {
+            SessionLocal local = (SessionLocal) session;
+            boolean newBind = local.tryBindLobStorage();
+            try {
+                return handle.apply(v, (ValueLob)v);
+            } finally {
+                if (newBind) {
+                    local.unbindLobStorage();
+                }
+            }
+        } else {
+            return handle.apply(v, null);
         }
     }
 

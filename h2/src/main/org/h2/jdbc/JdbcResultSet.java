@@ -33,7 +33,6 @@ import java.util.function.BiFunction;
 import org.h2.api.ErrorCode;
 import org.h2.command.CommandInterface;
 import org.h2.engine.Session;
-import org.h2.engine.SessionLocal;
 import org.h2.engine.SysProperties;
 import org.h2.message.DbException;
 import org.h2.message.TraceObject;
@@ -3587,21 +3586,7 @@ public final class JdbcResultSet extends TraceObject implements ResultSet {
     }
 
     <R> R tryBindLobStorage(Value v, BiFunction<Value, ValueLob, R> handle) {
-        if (v instanceof ValueLob && this.result.isLazy()) {
-            Session session = this.conn.getSession();
-            if (session instanceof SessionLocal) {
-                SessionLocal local = (SessionLocal) session;
-                boolean newBind = local.tryBindLobStorage();
-                try {
-                    return handle.apply(v, (ValueLob)v);
-                } finally {
-                    if (newBind) {
-                        local.unbindLobStorage();
-                    }
-                }
-            }
-        }
-        return handle.apply(v, null);
+        return this.conn.tryBindLobStorage(v, handle);
     }
 
     private void update(int columnIndex, Value v) {

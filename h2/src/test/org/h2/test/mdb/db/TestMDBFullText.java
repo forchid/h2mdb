@@ -40,8 +40,8 @@ public class TestMDBFullText extends TestMDBDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.traceTest = false;
-        test.config.memory = true;
-        test.config.networked = true;
+        test.config.memory = false;
+        test.config.networked = false;
         test.config.lazy = true;
         test.testFromMain();
     }

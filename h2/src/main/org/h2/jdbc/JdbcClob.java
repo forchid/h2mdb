@@ -255,7 +255,8 @@ public final class JdbcClob extends JdbcLob implements NClob {
                     throw DbException.getInvalidValueException("length", pos);
                 }
             }
-            return value.getReader(pos, length);
+            return this.conn.tryBindLobStorage(this.value,
+                    (val, lob)->val.getReader(pos, length));
         } catch (Exception e) {
             throw logAndConvert(e);
         }

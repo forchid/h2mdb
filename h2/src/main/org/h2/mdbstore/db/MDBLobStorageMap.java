@@ -227,7 +227,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
     }
 
     private ValueBlob createBlob(InputStream in) throws IOException {
-        MDBTx tx = getTx(false);
+        MDBTx tx = beginWrite();
         boolean failed = true;
         try (MDBStreamStore streamStore = openStreamStore(tx)) {
             byte[] streamStoreId;
@@ -272,7 +272,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         final long oldLobId = lobData.getLobId();
         long octetLength = old.octetLength();
 
-        MDBTx tx = getTx(false);
+        MDBTx tx = beginWrite();
         boolean failed = true;
         try {
             MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
@@ -315,7 +315,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
 
     @Override
     public InputStream getInputStream(long lobId, long byteCount) throws IOException {
-        MDBTx tx = getTx();
+        MDBTx tx = tryBeginRead();
         boolean failed = true;
         try {
             MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
@@ -347,7 +347,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
 
     @Override
     public InputStream getInputStream(long lobId, int tableId, long byteCount) throws IOException {
-        MDBTx tx = getTx();
+        MDBTx tx = tryBeginRead();
         boolean failed = true;
         try {
             MDBMap<Long, byte[]> tempLobMap = openTempLobMap(tx);
@@ -361,7 +361,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
                 streamStoreId = value.streamStoreId;
             }
             if (streamStoreId == null) {
-                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId + "... bound?"+ tx.isBound());
+                throw DbException.get(ErrorCode.LOB_CLOSED_ON_TIMEOUT_1, "" + lobId);
             }
             MDBStreamStore streamStore = openStreamStore(tx);
             try {
@@ -422,7 +422,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         LobDataDatabase lobData = (LobDataDatabase) lob.getLobData();
         int tableId = lobData.getTableId();
         long lobId = lobData.getLobId();
-        MDBTx tx = getTx(false);
+        MDBTx tx = beginWrite();
         boolean failed = true;
         try {
             doRemoveLob(tx, tableId, lobId);
@@ -525,7 +525,7 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         return session;
     }
 
-    MDBTx getTx() {
+    MDBTx tryBeginRead() {
         MDBTx tx = getBoundTx(false);
         if (tx == null) {
             return begin(true);
@@ -534,10 +534,10 @@ public final class MDBLobStorageMap implements LobStorageInterface, SessionBinda
         }
     }
 
-    MDBTx getTx(boolean readOnly) {
+    MDBTx beginWrite() {
         MDBTx tx = getBoundTx(false);
-        if (tx == null || tx.isReadOnly() != readOnly) {
-            return begin(readOnly);
+        if (tx == null || tx.isReadOnly()) {
+            return begin(false);
         } else {
             return tx;
         }
