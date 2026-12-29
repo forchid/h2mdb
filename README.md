@@ -1,4 +1,4 @@
-[![CI](h2/src/docsrc/images/h2-logo-2.png)](https://github.com/h2database/h2database/actions?query=workflow%3ACI)
+[![CI](h2/src/docsrc/images/h2m-logo-2.png)](https://github.com/h2database/h2database/actions?query=workflow%3ACI)
 # Welcome to H2MDB, the Java SQL database H2 over LMDB.
 
 ## The main features of h2mdb are:
