@@ -44,8 +44,8 @@ public final class Engine {
         }
     }
 
-    private static SessionLocal openSession(ConnectionInfo ci, boolean ifExists, boolean forbidCreation,
-            String cipher) {
+    private static SessionLocal openSession(ConnectionInfo ci, boolean ifExists,
+                                            boolean forbidCreation, String cipher) {
         String name = ci.getName();
         Database database;
         ci.removeProperty("NO_UPGRADE", false);
@@ -64,28 +64,14 @@ public final class Engine {
             database = databaseHolder.database;
             if (database == null || openNew) {
                 if (ci.isPersistent()) {
-                    String p = ci.getProperty("MV_STORE");
-                    String fileName;
-                    if (p == null) {
-                        fileName = name + Constants.SUFFIX_MV_FILE;
-                        if (!FileUtils.exists(fileName)) {
-                            throwNotFound(ifExists, forbidCreation, name);
-                            fileName = name + Constants.SUFFIX_OLD_DATABASE_FILE;
-                            if (FileUtils.exists(fileName)) {
-                                throw DbException.getFileVersionError(fileName);
-                            }
-                            fileName = name + Constants.SUFFIX_MDB_FILE;
-                            if (!FileUtils.exists(fileName)) {
-                                throwNotFound(ifExists, forbidCreation, name);
-                            }
-                            fileName = null;
+                    String fileName = name + Constants.SUFFIX_MV_FILE;
+                    if (!FileUtils.exists(fileName)) {
+                        throwNotFound(ifExists, forbidCreation, name);
+                        fileName = name + Constants.SUFFIX_OLD_DATABASE_FILE;
+                        if (FileUtils.exists(fileName)) {
+                            throw DbException.getFileVersionError(fileName);
                         }
-                    } else {
-                        if (Utils.parseBoolean(ci.getProperty("MDB_STORE"))) {
-                            fileName = name + Constants.SUFFIX_MDB_FILE;
-                        } else {
-                            fileName = name + Constants.SUFFIX_MV_FILE;
-                        }
+                        fileName = name + Constants.SUFFIX_MDB_FILE;
                         if (!FileUtils.exists(fileName)) {
                             throwNotFound(ifExists, forbidCreation, name);
                             fileName = null;

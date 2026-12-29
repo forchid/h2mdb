@@ -271,7 +271,7 @@ public class DbSettings extends SettingsBase {
      * Database setting <code>MDB_STORE</code>
      * (default: false).
      * Use the LMDB storage engine.
-     * @since 2.5.252
+     * @since 2.5.253
      */
     public final boolean mdbStore = get("MDB_STORE", false);
 
@@ -279,7 +279,7 @@ public class DbSettings extends SettingsBase {
      * Database setting <code>MDB_NOSYNC</code>
      * (default: false).
      * Use the env flags <code>MDB_NOSYNC</code> for the LMDB storage engine.
-     * @since 2.5.252
+     * @since 2.5.253
      */
     public final boolean mdbNoSync = get("MDB_NOSYNC", false);
 

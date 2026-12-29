@@ -225,4 +225,9 @@ public class DatabaseInfo implements DatabaseInfoMBean {
         return buff.toString();
     }
 
+    @Override
+    public String getStoreEngine() {
+        return this.database.getStore().getName();
+    }
+
 }

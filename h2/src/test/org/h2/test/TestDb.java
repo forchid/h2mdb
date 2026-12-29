@@ -137,7 +137,7 @@ public abstract class TestDb extends TestBase {
         return url;
     }
 
-    private static Connection getConnectionInternal(String url, String user,
+    protected static Connection getConnectionInternal(String url, String user,
             String password) throws SQLException {
         org.h2.Driver.load();
         // url += ";DEFAULT_TABLE_TYPE=1";

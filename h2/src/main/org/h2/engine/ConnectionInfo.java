@@ -448,29 +448,30 @@ public class ConnectionInfo implements Cloneable {
      * @return the database name
      */
     public String getName() {
-        if (!persistent) {
+        String name = this.name;
+        if (!this.persistent) {
             return name;
         }
-        if (nameNormalized == null) {
-            if (!FileUtils.isAbsolute(name) && !name.contains("./") && !name.contains(".\\") && !name.contains(":/")
-                    && !name.contains(":\\")) {
-                // the name could start with "./", or
-                // it could start with a prefix such as "nioMapped:./"
-                // for Windows, the path "\test" is not considered
-                // absolute as the drive letter is missing,
-                // but we consider it absolute
-                throw DbException.get(ErrorCode.URL_RELATIVE_TO_CWD, originalURL);
-            }
-            String suffix = Utils.parseBoolean(getProperty("MDB_STORE"))?
-                    Constants.SUFFIX_MDB_FILE: Constants.SUFFIX_MV_FILE;
-            String n = FileUtils.toRealPath(name + suffix);
-            String fileName = FileUtils.getName(n);
-            if (fileName.length() < suffix.length() + 1) {
-                throw DbException.get(ErrorCode.INVALID_DATABASE_NAME_1, name);
-            }
-            nameNormalized = n.substring(0, n.length() - suffix.length());
+        if (this.nameNormalized != null) {
+            return this.nameNormalized;
         }
-        return nameNormalized;
+
+        if (!FileUtils.isAbsolute(name) && !name.contains("./") && !name.contains(".\\")
+                && !name.contains(":/") && !name.contains(":\\")) {
+            // the name could start with "./", or
+            // it could start with a prefix such as "nioMapped:./"
+            // for Windows, the path "\test" is not considered
+            // absolute as the drive letter is missing,
+            // but we consider it absolute
+            throw DbException.get(ErrorCode.URL_RELATIVE_TO_CWD, this.originalURL);
+        }
+
+        String n = FileUtils.toRealPath(name);
+        String fileName = FileUtils.getName(n);
+        if (fileName.length() < 2) {
+            throw DbException.get(ErrorCode.INVALID_DATABASE_NAME_1, name);
+        }
+        return this.nameNormalized = n;
     }
 
     /**

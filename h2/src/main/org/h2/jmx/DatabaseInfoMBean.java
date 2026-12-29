@@ -113,4 +113,11 @@ public interface DatabaseInfoMBean {
      */
     String listSessions();
 
+    /**
+     * The current storage engine name for the database.
+     *
+     * @return the storage engine name
+     */
+    String getStoreEngine();
+
 }

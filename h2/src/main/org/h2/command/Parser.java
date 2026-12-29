@@ -4317,6 +4317,9 @@ public final class Parser extends ParserBase {
         case "TRANSACTION_ID":
             read(CLOSE_PAREN);
             return new SysInfoFunction(SysInfoFunction.TRANSACTION_ID);
+        case "STORE_ENGINE":
+            read(CLOSE_PAREN);
+            return new SysInfoFunction(SysInfoFunction.STORE_ENGINE);
         case "DISK_SPACE_USED":
             return new TableInfoFunction(readIfSingleArgument(), null, TableInfoFunction.DISK_SPACE_USED);
         case "ESTIMATED_ENVELOPE":

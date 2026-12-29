@@ -210,6 +210,11 @@ public final class Store implements StoreEngine {
     }
 
     @Override
+    public String getName() {
+        return "MVCC_STORE";
+    }
+
+    @Override
     public void init(RollbackListener listener) {
         this.transactionStore.init(listener);
     }

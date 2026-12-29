@@ -31,6 +31,8 @@ import java.util.zip.ZipOutputStream;
  */
 public interface StoreEngine {
 
+    String getName();
+
     /**
      * Initialize the store. This is needed before a transaction can be opened.
      * If the transaction store is corrupt, this method can throw an exception,

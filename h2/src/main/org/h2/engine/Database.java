@@ -44,6 +44,7 @@ import org.h2.mode.DefaultNullOrdering;
 import org.h2.mode.PgCatalogSchema;
 import org.h2.mvstore.MVStoreException;
 import org.h2.mvstore.db.LobStorageMap;
+import org.h2.mvstore.db.Store;
 import org.h2.result.Row;
 import org.h2.result.RowFactory;
 import org.h2.result.SearchRow;
@@ -319,15 +320,27 @@ public final class Database implements DataHandler, CastDataProvider {
                 }
                 deleteOldTempFiles();
             }
+
             starting = true;
-            if (dbSettings.mdbStore) {
+            String p = getDatabasePath();
+            boolean mdbStore = false;
+            if (this.persistent && FileUtils.exists(p + Constants.SUFFIX_MV_FILE)) {
+                store = new Store(this, ci.getFileEncryptionKey());
+            } else if (this.persistent && FileUtils.exists(p + Constants.SUFFIX_MDB_FILE)) {
                 store = new MDBStoreEngine(this);
-            } else if (dbSettings.mvStore) {
-                store = new org.h2.mvstore.db.Store(this, ci.getFileEncryptionKey());
+                mdbStore = true;
             } else {
-                throw new UnsupportedOperationException();
+                if (dbSettings.mdbStore) {
+                    store = new MDBStoreEngine(this);
+                    mdbStore = true;
+                } else if (dbSettings.mvStore) {
+                    store = new Store(this, ci.getFileEncryptionKey());
+                } else {
+                    throw new UnsupportedOperationException();
+                }
             }
             starting = false;
+
             systemUser = new User(this, 0, SYSTEM_USER_NAME, true);
             systemUser.setAdmin(true);
             mainSchema = new Schema(this, Constants.MAIN_SCHEMA_ID,
@@ -375,7 +388,7 @@ public final class Database implements DataHandler, CastDataProvider {
             }
             systemSession.commit(true);
 
-            if (this.dbSettings.mdbStore) {
+            if (mdbStore) {
                 lobStorage = new MDBLobStorageMap(this.lobSession);
             } else {
                 lobStorage = new LobStorageMap(this);

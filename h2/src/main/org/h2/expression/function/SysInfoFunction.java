@@ -6,6 +6,7 @@
 package org.h2.expression.function;
 
 import org.h2.engine.Constants;
+import org.h2.engine.Database;
 import org.h2.engine.SessionLocal;
 import org.h2.expression.ExpressionVisitor;
 import org.h2.expression.Operation0;
@@ -74,11 +75,22 @@ public final class SysInfoFunction extends Operation0 implements NamedExpression
      */
     public static final int TRANSACTION_ID = SESSION_ID + 1;
 
-    private static final int[] TYPES = { Value.BOOLEAN, Value.VARCHAR, Value.VARCHAR, Value.INTEGER, Value.INTEGER,
-            Value.BIGINT, Value.BIGINT, Value.BOOLEAN, Value.INTEGER, Value.VARCHAR };
+    /**
+     * STORE_ENGINE().
+     */
+    public static final int STORE_ENGINE = TRANSACTION_ID + 1;
 
-    private static final String[] NAMES = { "AUTOCOMMIT", "DATABASE_PATH", "H2VERSION", "LOCK_MODE", "LOCK_TIMEOUT",
-            "MEMORY_FREE", "MEMORY_USED", "READONLY", "SESSION_ID", "TRANSACTION_ID" };
+    private static final int[] TYPES = {
+            Value.BOOLEAN, Value.VARCHAR, Value.VARCHAR, Value.INTEGER,
+            Value.INTEGER, Value.BIGINT, Value.BIGINT, Value.BOOLEAN,
+            Value.INTEGER, Value.VARCHAR, Value.VARCHAR
+    };
+
+    private static final String[] NAMES = {
+            "AUTOCOMMIT", "DATABASE_PATH", "H2VERSION", "LOCK_MODE",
+            "LOCK_TIMEOUT", "MEMORY_FREE", "MEMORY_USED", "READONLY",
+            "SESSION_ID", "TRANSACTION_ID", "STORE_ENGINE"
+    };
 
     /**
      * Get the name for this function id.
@@ -137,6 +149,10 @@ public final class SysInfoFunction extends Operation0 implements NamedExpression
             break;
         case TRANSACTION_ID:
             result = session.getTransactionId();
+            break;
+        case STORE_ENGINE:
+            Database db = session.getDatabase();
+            result = ValueVarchar.get(db.getStore().getName(), session);
             break;
         default:
             throw DbException.getInternalError("function=" + function);

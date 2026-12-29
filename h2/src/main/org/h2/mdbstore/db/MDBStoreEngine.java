@@ -100,8 +100,9 @@ public class MDBStoreEngine implements StoreEngine {
         }
     }
 
-    public MDBStore getMdbStore() {
-        return this.mdbStore;
+    @Override
+    public String getName() {
+        return "MDB_STORE";
     }
 
     @Override
