@@ -118,6 +118,7 @@ public class TestShell extends TestBase {
         read("list");
         read("maxwidth");
         read("autocommit");
+        read("readonly");
         read("history");
         read("quit or exit");
         read("");
@@ -222,6 +223,7 @@ public class TestShell extends TestBase {
         read("list");
         read("maxwidth");
         read("autocommit");
+        read("readonly");
         read("history");
         read("quit or exit");
         read("");
