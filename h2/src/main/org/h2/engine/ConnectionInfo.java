@@ -468,7 +468,7 @@ public class ConnectionInfo implements Cloneable {
 
         String n = FileUtils.toRealPath(name);
         String fileName = FileUtils.getName(n);
-        if (fileName.length() < 2) {
+        if (fileName.length() < 2 || name.endsWith("/") || name.endsWith("\\")) {
             throw DbException.get(ErrorCode.INVALID_DATABASE_NAME_1, name);
         }
         return this.nameNormalized = n;

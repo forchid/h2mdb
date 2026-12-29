@@ -193,6 +193,7 @@ public class Shell extends Tool implements Runnable {
         println("list           Toggle result list / stack trace mode");
         println("maxwidth       Set maximum column width (default is 100)");
         println("autocommit     Enable or disable autocommit");
+        println("readonly       Set or cancel readonly (only valid for MDBStore)");
         println("history        Show the last 20 statements");
         println("quit or exit   Close the connection and exit");
         println("");
@@ -262,6 +263,16 @@ public class Shell extends Tool implements Runnable {
                         println("Usage: autocommit [true|false]");
                     }
                     println("Autocommit is now " + conn.getAutoCommit());
+                }  else if (lower.startsWith("readonly")) {
+                    lower = StringUtils.trimSubstring(lower, "readonly".length());
+                    if ("true".equals(lower)) {
+                        conn.setReadOnly(true);
+                    } else if ("false".equals(lower)) {
+                        conn.setReadOnly(false);
+                    } else {
+                        println("Usage: readonly [true|false]");
+                    }
+                    println("Readonly is now " + conn.isReadOnly());
                 } else if (lower.startsWith("maxwidth")) {
                     lower = StringUtils.trimSubstring(lower, "maxwidth".length());
                     try {
@@ -324,7 +335,8 @@ public class Shell extends Tool implements Runnable {
     }
 
     private void connect() throws IOException, SQLException {
-        String url = "jdbc:h2:~/test";
+        String defaultUrl = "jdbc:h2:~/test";
+        String url = defaultUrl;
         String user = "";
         String driver = null;
         try {
@@ -354,17 +366,43 @@ public class Shell extends Tool implements Runnable {
         } catch (IOException e) {
             // ignore
         }
-        println("[Enter]   " + url);
-        print("URL       ");
-        url = readLine(url).trim();
-        if (driver == null) {
-            driver = JdbcUtils.getDriver(url);
+
+        // Ensure that the url / driver is valid.
+        while (true) {
+            println("[Enter]   " + url);
+            print("URL       ");
+            url = readLine(url).trim();
+            if (!url.startsWith("jdbc:")) {
+                println("URL not valid. Try again.");
+                url = defaultUrl;
+                continue;
+            }
+
+            if (driver == null) {
+                driver = JdbcUtils.getDriver(url);
+            }
+            if (driver != null) {
+                println("[Enter]   " + driver);
+            }
+
+            print("Driver    ");
+            driver = readLine(driver);
+            if (driver != null) {
+                driver = driver.trim();
+                if (!driver.isEmpty()) {
+                    try {
+                        Class.forName(driver);
+                        break;
+                    } catch (ClassNotFoundException ignore) {
+                        println("Driver "+ driver + " not found. Try again.");
+                        driver = null;
+                        continue;
+                    }
+                }
+            }
+            println("No driver. Try again.");
         }
-        if (driver != null) {
-            println("[Enter]   " + driver);
-        }
-        print("Driver    ");
-        driver = readLine(driver).trim();
+
         println("[Enter]   " + user);
         print("User      ");
         user = readLine(user);

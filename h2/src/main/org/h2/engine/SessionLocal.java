@@ -24,6 +24,7 @@ import org.h2.index.QueryExpressionIndex;
 import org.h2.jdbc.JdbcConnection;
 import org.h2.jdbc.meta.DatabaseMeta;
 import org.h2.jdbc.meta.DatabaseMetaLocal;
+import org.h2.mdbstore.db.MDBStoreEngine;
 import org.h2.message.DbException;
 import org.h2.message.Trace;
 import org.h2.message.TraceSystem;
@@ -2428,7 +2429,10 @@ public final class SessionLocal extends Session implements RollbackListener, Com
 
     @Override
     public void setReadOnly(boolean readOnly) {
-        this.readOnly = readOnly;
+        Database db = getDatabase();
+        if (db.getStore() instanceof MDBStoreEngine) {
+            this.readOnly = readOnly;
+        }
     }
 
     private CompareMode getCompareMode() {

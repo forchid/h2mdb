@@ -670,11 +670,16 @@ public class TestCases extends TestDb {
         conn.close();
     }
 
-    private void testInvalidDatabaseName() {
+    private void testInvalidDatabaseName() throws SQLException {
         if (config.memory) {
             return;
         }
         assertThrows(ErrorCode.INVALID_DATABASE_NAME_1, () -> getConnection("cases/"));
+        assertThrows(ErrorCode.INVALID_DATABASE_NAME_1, () -> getConnection("cases\\"));
+        assertThrows(ErrorCode.INVALID_DATABASE_NAME_1, () -> getConnection("cases/ "));
+        try (Connection ignore = getConnection("cases/  ")) {
+            // NOOP
+        }
     }
 
     private void testReuseSpace() throws SQLException {
