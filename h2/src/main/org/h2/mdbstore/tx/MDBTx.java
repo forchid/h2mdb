@@ -1,5 +1,6 @@
 package org.h2.mdbstore.tx;
 
+import org.h2.engine.CastDataProvider;
 import org.h2.engine.IsolationLevel;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBSession;
@@ -18,6 +19,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * A transaction based on MDBStore.
@@ -506,6 +509,11 @@ public class MDBTx implements Tx {
 
     public Set<String> getMapNames() {
         return this.mdbSession.getMapNames();
+    }
+
+    public void setCastDataProviderHandlers(Supplier<CastDataProvider> prepareProvider,
+                                            Consumer<CastDataProvider> resumeProvider) {
+        this.mdbSession.setCastDataProviderHandlers(prepareProvider, resumeProvider);
     }
 
     @Override

@@ -98,7 +98,6 @@ public class SpatialKey extends Value implements Spatial {
     @Override
     public int compareTypeSafe(Value v, CompareMode mode, CastDataProvider provider) {
         throw new UnsupportedOperationException();
-//        return 0;
     }
 
     /**

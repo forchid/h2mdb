@@ -7,6 +7,7 @@ package org.h2.mdbstore.db;
 
 import org.h2.api.ErrorCode;
 import org.h2.command.ddl.CreateTableData;
+import org.h2.engine.CastDataProvider;
 import org.h2.engine.Constants;
 import org.h2.engine.Database;
 import org.h2.engine.IsolationLevel;
@@ -38,6 +39,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.zip.ZipOutputStream;
 
 public class MDBStoreEngine implements StoreEngine {
@@ -174,7 +176,20 @@ public class MDBStoreEngine implements StoreEngine {
     @Override
     public Tx begin(RollbackListener listener, int timeoutMillis, int ownerId,
                     IsolationLevel isolationLevel, boolean readOnly) {
-        return this.txEngine.begin(listener, timeoutMillis, ownerId, isolationLevel, readOnly);
+        MDBTx tx = this.txEngine.begin(listener, timeoutMillis, ownerId, isolationLevel, readOnly);
+        boolean failed = true;
+        try {
+            if (listener instanceof SessionLocal) {
+                SessionLocal session = (SessionLocal) listener;
+                Consumer<CastDataProvider> resumeProvider = (provider) ->
+                        session.resetThreadLocalSession((SessionLocal) provider);
+                tx.setCastDataProviderHandlers(session::setThreadLocalSession, resumeProvider);
+            }
+            failed = false;
+            return tx;
+        } finally {
+            if (failed) tx.rollback();
+        }
     }
 
     @Override
@@ -184,7 +199,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public ArrayList<InDoubtTransaction> getInDoubtTransactions() {
-        throw new UnsupportedOperationException();
+        return new ArrayList<>(0);
     }
 
     @Override
@@ -248,7 +263,7 @@ public class MDBStoreEngine implements StoreEngine {
 
     @Override
     public Throwable getPanicException() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     @Override

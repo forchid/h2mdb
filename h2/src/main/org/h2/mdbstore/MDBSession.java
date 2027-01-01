@@ -5,6 +5,7 @@
  */
 package org.h2.mdbstore;
 
+import org.h2.engine.CastDataProvider;
 import org.h2.mvstore.type.DataType;
 import org.lmdbjava.Cursor;
 import org.lmdbjava.LmdbException;
@@ -18,6 +19,7 @@ import static java.util.concurrent.CompletableFuture.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -40,6 +42,9 @@ public class MDBSession implements AutoCloseable {
     final Executor executor;
 
     private MDBStore.LocalTxn txnState;
+    private CastDataProvider castDataProvider;
+    private Supplier<CastDataProvider> prepareProvider;
+    private Consumer<CastDataProvider> resumeProvider;
 
     MDBSession(MDBStore store, Object ownerId, boolean readOnly,
                long lockTimeout, Executor executor) {
@@ -422,31 +427,44 @@ public class MDBSession implements AutoCloseable {
                 throw new Txn.ReadOnlyRequiredException();
             }
         }
+        Supplier<CastDataProvider> prepareProvider = this.prepareProvider;
+        if (prepareProvider != null) {
+            this.castDataProvider = prepareProvider.get();
+        }
     }
 
     private boolean cleanup(boolean xlock) {
-        MDBStore.LocalTxn localTxn = this.store.localTxn.get();
-        if (xlock) {
-            if (localTxn != null && localTxn.isReadOnly()) {
-                throw new Txn.ReadWriteRequiredException();
-            }
-            return localTxn == null;
-        } else {
-            if (localTxn != null) {
-                MDBStore.LocalTxn txnState = this.txnState;
-                if (txnState != null && txnState != localTxn) {
-                    throw new IllegalStateException("There is another txn in the same thread");
+        try {
+            MDBStore.LocalTxn localTxn = this.store.localTxn.get();
+            if (xlock) {
+                if (localTxn != null && localTxn.isReadOnly()) {
+                    throw new Txn.ReadWriteRequiredException();
                 }
-                if (localTxn.isReadOnly()) {
-                    if (localTxn.decBinds() == 0) {
-                        this.store.localTxn.remove();
+                return localTxn == null;
+            } else {
+                if (localTxn != null) {
+                    MDBStore.LocalTxn txnState = this.txnState;
+                    if (txnState != null && txnState != localTxn) {
+                        throw new IllegalStateException("There is another txn in the same thread");
                     }
-                } else {
-                    throw new Txn.ReadOnlyRequiredException();
+                    if (localTxn.isReadOnly()) {
+                        if (localTxn.decBinds() == 0) {
+                            this.store.localTxn.remove();
+                        }
+                    } else {
+                        throw new Txn.ReadOnlyRequiredException();
+                    }
                 }
+                this.txnState = localTxn;
+                return false;
             }
-            this.txnState = localTxn;
-            return false;
+        } finally {
+            CastDataProvider castDataProvider = this.castDataProvider;
+            this.castDataProvider = null;
+            Consumer<CastDataProvider> resumeProvider = this.resumeProvider;
+            if (resumeProvider != null) {
+                resumeProvider.accept(castDataProvider);
+            }
         }
     }
 
@@ -459,6 +477,17 @@ public class MDBSession implements AutoCloseable {
     private void handleOom(OutOfMemoryError oom) {
         if (!this.readOnly) this.store.rollback();
         throw oom;
+    }
+
+    public void setCastDataProviderHandlers(Supplier<CastDataProvider> prepareProvider,
+                                            Consumer<CastDataProvider> resumeProvider) {
+        this.lock.lock();
+        try {
+            this.prepareProvider = prepareProvider;
+            this.resumeProvider = resumeProvider;
+        } finally {
+            this.lock.unlock();
+        }
     }
 
     public static class MDBSessionClosedException extends LmdbException {

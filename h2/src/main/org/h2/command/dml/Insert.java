@@ -25,6 +25,7 @@ import org.h2.expression.ValueExpression;
 import org.h2.expression.condition.Comparison;
 import org.h2.expression.condition.ConditionAndOr;
 import org.h2.index.Index;
+import org.h2.mdbstore.db.MDBPrimaryIndex;
 import org.h2.message.DbException;
 import org.h2.mvstore.db.MVPrimaryIndex;
 import org.h2.result.ResultInterface;
@@ -394,9 +395,9 @@ public final class Insert extends CommandWithValues implements ResultTarget {
     }
 
     private Expression prepareUpdateCondition(Index foundIndex, Expression[] row) {
-        // MVPrimaryIndex is playing fast and loose with it's implementation of
-        // the Index interface.
-        // It returns all of the columns in the table when we call
+        // MVPrimaryIndex or MDBPrimaryIndex is playing fast and loose
+        // with its implementation of the Index interface.
+        // It returns all the columns in the table when we call
         // getIndexColumns() or getColumns().
         // Don't have time right now to fix that, so just special-case it.
         // PageDataIndex has the same problem.
@@ -404,6 +405,10 @@ public final class Insert extends CommandWithValues implements ResultTarget {
         if (foundIndex instanceof MVPrimaryIndex) {
             MVPrimaryIndex foundMV = (MVPrimaryIndex) foundIndex;
             indexedColumns = new Column[] { foundMV.getIndexColumns()[foundMV
+                    .getMainIndexColumn()].column };
+        } else if (foundIndex instanceof MDBPrimaryIndex) {
+            MDBPrimaryIndex foundMDB = (MDBPrimaryIndex) foundIndex;
+            indexedColumns = new Column[] { foundMDB.getIndexColumns()[foundMDB
                     .getMainIndexColumn()].column };
         } else {
             indexedColumns = foundIndex.getColumns();

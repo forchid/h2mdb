@@ -380,7 +380,7 @@ public final class Database implements DataHandler, CastDataProvider {
                 String settingName = SetTypes.getTypeName(SetTypes.CREATE_BUILD);
                 Setting setting = settings.get(settingName);
                 if (setting == null) {
-                    setting = new Setting(this, allocateObjectId(), settingName);
+                    setting = new Setting(this, allocateObjectId(systemSession), settingName);
                     setting.setIntValue(Constants.BUILD_ID);
                     lockMeta(systemSession);
                     addDatabaseObject(systemSession, setting);
@@ -907,8 +907,8 @@ public final class Database implements DataHandler, CastDataProvider {
      * @param idsToRelease the ids to release
      */
     public void releaseDatabaseObjectIds(BitSet idsToRelease) {
-        synchronized (objectIds) {
-            objectIds.andNot(idsToRelease);
+        synchronized (this.objectIds) {
+            this.objectIds.andNot(idsToRelease);
         }
     }
 
@@ -1382,16 +1382,20 @@ public final class Database implements DataHandler, CastDataProvider {
 
     /**
      * Allocate a new object id.
-     *
+     * @param session the session for releasing the new object id
+     *                when rollback transaction, or null if not release the id
      * @return the id
      */
-    public int allocateObjectId() {
-        int i;
-        synchronized (objectIds) {
-            i = objectIds.nextClearBit(0);
-            objectIds.set(i);
+    public int allocateObjectId(SessionLocal session) {
+        int id;
+        synchronized (this.objectIds) {
+            id = this.objectIds.nextClearBit(0);
+            this.objectIds.set(id);
         }
-        return i;
+        if (session != null) {
+            session.releaseDatabaseObjectIdWhenRollback(id);
+        }
+        return id;
     }
 
     /**
@@ -1543,8 +1547,8 @@ public final class Database implements DataHandler, CastDataProvider {
                 }
             }
             // for temporary objects
-            synchronized (objectIds) {
-                objectIds.set(id);
+            synchronized (this.objectIds) {
+                this.objectIds.set(id);
             }
         }
     }

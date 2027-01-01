@@ -195,7 +195,7 @@ public class TestAuthentication extends TestBase {
         String realmNameRoleName = "@" + getRealmName().toUpperCase();
         Role realmNameRole = database.findRole(realmNameRoleName);
         if (realmNameRole == null) {
-            realmNameRole = new Role(database, database.allocateObjectId(), realmNameRoleName, false);
+            realmNameRole = new Role(database, database.allocateObjectId(this.session), realmNameRoleName, false);
             session.getDatabase().addDatabaseObject(session, realmNameRole);
             session.commit(false);
         }
@@ -235,7 +235,7 @@ public class TestAuthentication extends TestBase {
             } catch (SQLException ignored) {
             }
             String validUserName = "new_" + getExternalUser();
-            User validUser = new User(database, database.allocateObjectId(),
+            User validUser = new User(database, database.allocateObjectId(this.session),
                     (validUserName.toUpperCase() + "@" + getRealmName()).toUpperCase(), false);
             validUser.setUserPasswordHash(new byte[] {});
             database.addDatabaseObject(session, validUser);

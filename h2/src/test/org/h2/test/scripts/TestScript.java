@@ -74,7 +74,7 @@ public class TestScript extends TestDb {
     private final ArrayDeque<String> putBack = new ArrayDeque<>();
     private boolean foundErrors;
 
-    private Random random = new Random(1);
+    private final Random random = new Random(1);
 
     static {
         try {
@@ -94,7 +94,9 @@ public class TestScript extends TestDb {
      */
     public static void main(String... a) throws Exception {
         CHECK_ORDERING = true;
-        TestBase.createCaller().init().testFromMain();
+        TestBase test = TestBase.createCaller().init();
+        test.config.traceTest = true;
+        test.testFromMain();
     }
 
     /**
@@ -272,12 +274,17 @@ public class TestScript extends TestDb {
         } else {
             outFile = "test.out.txt";
         }
+
         conn = getConnection("script");
-        stat = conn.createStatement();
-        out = new PrintStream(new FileOutputStream(outFile));
-        testFile(BASE_DIR + scriptFileName);
-        conn.close();
-        out.close();
+        try {
+            stat = conn.createStatement();
+            out = new PrintStream(new FileOutputStream(outFile));
+            testFile(BASE_DIR + scriptFileName);
+        } finally {
+            conn.close();
+            out.close();
+        }
+
         if (FIX_OUTPUT) {
             File file = new File(outFile);
             // If there are two trailing newline characters remove one
@@ -298,7 +305,6 @@ public class TestScript extends TestDb {
                 }
             }
             file.renameTo(new File("h2/src/test/org/h2/test/scripts/" + scriptFileName));
-            return;
         }
     }
 
@@ -312,7 +318,7 @@ public class TestScript extends TestDb {
         boolean comment = false;
         while ((s = in.readLine()) != null) {
             if (s.startsWith("--")) {
-                write(s);
+                writeComment(s);
                 comment = true;
                 continue;
             }
@@ -345,7 +351,7 @@ public class TestScript extends TestDb {
         boolean allowReconnect = true;
         for (String sql; (sql = readLine()) != null;) {
             if (sql.startsWith("--")) {
-                write(sql);
+                writeComment(sql);
             } else if (sql.startsWith(">")) {
                 addWriteResultError("<command>", sql);
             } else if (sql.endsWith(";")) {
@@ -764,6 +770,14 @@ public class TestScript extends TestDb {
 
     private void write(String s) {
         out.println(s);
+    }
+
+    private void writeComment(String sql) {
+        String s = sql.toLowerCase();
+        if (s.startsWith("-- debug:") || s.startsWith("-- debug ")) {
+            trace("%s: %s\n%s", fileName, in.getLineNumber(), sql);
+        }
+        write(sql);
     }
 
     private static void sort(String[] a) {

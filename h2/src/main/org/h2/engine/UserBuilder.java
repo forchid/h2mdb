@@ -22,7 +22,7 @@ public class UserBuilder {
      * @return user bean
      */
     public static User buildUser(AuthenticationInfo authenticationInfo, Database database, boolean persistent) {
-        User user = new User(database, persistent ? database.allocateObjectId() : -1,
+        User user = new User(database, persistent ? database.allocateObjectId(null) : -1,
                 authenticationInfo.getFullyQualifiedName(), false);
         // In case of external authentication fill the password hash with random
         // data

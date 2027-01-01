@@ -145,7 +145,7 @@ public class AlterTableAddConstraint extends AlterTable {
                         table.isPersistIndexes(), primaryKeyHash);
                 String indexName = table.getSchema().getUniqueIndexName(
                         session, table, Constants.PREFIX_PRIMARY_KEY);
-                int indexId = getDatabase().allocateObjectId();
+                int indexId = getDatabase().allocateObjectId(this.session);
                 try {
                     index = table.addIndex(session, indexName, indexId, indexColumns, indexColumns.length, indexType,
                             true, null);
@@ -329,7 +329,7 @@ public class AlterTableAddConstraint extends AlterTable {
         String name;
         Schema tableSchema = table.getSchema();
         if (forForeignKey) {
-            id = getDatabase().allocateObjectId();
+            id = getDatabase().allocateObjectId(this.session);
             try {
                 tableSchema.reserveUniqueName(constraintName);
                 name = tableSchema.getUniqueConstraintName(session, table);
@@ -357,7 +357,7 @@ public class AlterTableAddConstraint extends AlterTable {
     }
 
     private Index createIndex(Table t, IndexColumn[] cols, NullsDistinct nullsDistinct) {
-        int indexId = getDatabase().allocateObjectId();
+        int indexId = getDatabase().allocateObjectId(this.session);
         IndexType indexType;
         if (nullsDistinct != null) {
             // for unique constraints

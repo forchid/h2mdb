@@ -728,13 +728,19 @@ public class MDBStore implements AutoCloseable {
         c.put("name", name);
         byte[] nbs = name.getBytes(StandardCharsets.UTF_8);
 
-        DataTypeWrapper<K> keyTypeWrapper = new DataTypeWrapper<>();
-        Comparator<B> comparator = (a, b) -> {
-            DataType<K> keyType = keyTypeWrapper.dataType;
-            K ka = keyType.read(MDBMap.buffer(a).slice());
-            K kb = keyType.read(MDBMap.buffer(b).slice());
-            return keyType.compare(ka, kb);
-        };
+        DataTypeWrapper<K> keyTypeWrapper;
+        Comparator<B> comparator = builder.getComparator(env);
+        if (comparator == null) {
+            keyTypeWrapper = new DataTypeWrapper<>();
+            comparator = (a, b) -> {
+                DataType<K> keyType = keyTypeWrapper.dataType;
+                K ka = keyType.read(MDBMap.buffer(a).slice());
+                K kb = keyType.read(MDBMap.buffer(b).slice());
+                return keyType.compare(ka, kb);
+            };
+        } else {
+            keyTypeWrapper = null;
+        }
 
         @SuppressWarnings("unchecked")
         Txn<B> tx = (Txn<B>)currentTxn();
@@ -792,7 +798,9 @@ public class MDBStore implements AutoCloseable {
                         c.put("val", valRegKey);
                     }
                     map = builder.create(this, c);
-                    keyTypeWrapper.dataType = map.getKeyType();
+                    if (keyTypeWrapper != null) {
+                        keyTypeWrapper.dataType = map.getKeyType();
+                    }
                     // Now caching the map in local, and put it into shared after tx commited,
                     // remove it from local if the tx rollback, also remove it if it's dummy.
                     if (!internal) local.maps.put(name, map);

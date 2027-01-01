@@ -303,7 +303,7 @@ public abstract class Prepared {
     protected int getObjectId() {
         int id = persistedObjectId;
         if (id == 0) {
-            id = getDatabase().allocateObjectId();
+            id = getDatabase().allocateObjectId(this.session);
         } else if (id < 0) {
             throw DbException.getInternalError("Prepared.getObjectId() was called before");
         }

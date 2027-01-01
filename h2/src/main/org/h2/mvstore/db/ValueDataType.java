@@ -783,8 +783,7 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
     private LobDataDatabase readLobDataDatabase(ByteBuffer buff) {
         int tableId = readVarInt(buff);
         long lobId = readVarLong(buff);
-        LobDataDatabase lobData = new LobDataDatabase(handler, tableId, lobId);
-        return lobData;
+        return new LobDataDatabase(this.handler, tableId, lobId);
     }
 
     private Value[] readArrayElements(ByteBuffer buff, TypeInfo elementType) {

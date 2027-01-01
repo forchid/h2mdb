@@ -120,6 +120,17 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
     }
 
     /**
+     * Iterate over keys in the specified order.
+     *
+     * @param from the first key to return
+     * @param reverse if true, iterate in reverse (descending) order
+     * @return the iterator
+     */
+    public MDBKeyCursor<K> keyIterator(K from, boolean reverse) {
+        return keyIterator(from, null, reverse);
+    }
+
+    /**
      * Iterate over a number of keys.
      *
      * @param from the first key to return
@@ -1116,6 +1127,10 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
 
         void setValueType(DataType<? super V> dataType);
 
+        default <B> Comparator<B> getComparator(Env<B> env) {
+            return null;
+        }
+
     }
 
     /**
@@ -1134,6 +1149,10 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
          */
         protected BasicBuilder() {
             // ignore
+        }
+
+        protected static <B> ByteBuffer buffer(B b) {
+            return MDBMap.buffer(b).slice();
         }
 
         @Override

@@ -130,7 +130,7 @@ public class GrantRevoke extends DefineCommand {
         if (right == null) {
             int id = getPersistedObjectId();
             if (id == 0) {
-                id = getDatabase().allocateObjectId();
+                id = getDatabase().allocateObjectId(this.session);
             }
             right = new Right(db, id, grantee, rightMask, object);
             grantee.grantRight(object, right);

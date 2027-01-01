@@ -10,6 +10,7 @@ import org.h2.engine.SessionLocal;
 import org.h2.expression.Expression;
 import org.h2.expression.ExpressionVisitor;
 import org.h2.index.Index;
+import org.h2.mdbstore.db.MDBSpatialIndex;
 import org.h2.message.DbException;
 import org.h2.mvstore.db.MVSpatialIndex;
 import org.h2.table.Column;
@@ -57,6 +58,9 @@ public final class TableInfoFunction extends Function1_2 {
             for (Index index : table.getIndexes()) {
                 if (index instanceof MVSpatialIndex && index.isFirstColumn(column)) {
                     v1 = ((MVSpatialIndex) index).getEstimatedBounds(session);
+                    break l;
+                } else if (index instanceof MDBSpatialIndex && index.isFirstColumn(column)) {
+                    v1 = ((MDBSpatialIndex) index).getEstimatedBounds(session);
                     break l;
                 }
             }

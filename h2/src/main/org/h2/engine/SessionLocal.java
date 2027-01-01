@@ -237,6 +237,10 @@ public final class SessionLocal extends Session implements RollbackListener, Com
      * Set of database object ids to be released at the end of transaction
      */
     private BitSet idsToRelease;
+    /**
+     * Set of database object ids to be released when rollback transaction
+     */
+    private BitSet idsToReleaseWhenRollback;
 
     /**
      * Whether length in definitions of data types is truncated.
@@ -681,6 +685,19 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         idsToRelease.set(id);
     }
 
+    /**
+     * Arranges for the specified database object id to be released
+     * when rollback the current transaction.
+     * @param id to be released when rollback, allocated in the
+     *           current transaction
+     */
+    void releaseDatabaseObjectIdWhenRollback(int id) {
+        if (this.idsToReleaseWhenRollback == null) {
+            this.idsToReleaseWhenRollback = new BitSet();
+        }
+        this.idsToReleaseWhenRollback.set(id);
+    }
+
     public Database getDatabase() {
         if (database == null) {
             throw DbException.get(ErrorCode.DATABASE_IS_CLOSED);
@@ -752,6 +769,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
                 fireUpdatedTables(true);
                 tx.commit();
                 committed = true;
+                this.idsToReleaseWhenRollback = null;
                 markUsedTablesAsUpdated();
                 clearRemovedLobs(true);
                 endTransaction();
@@ -889,9 +907,10 @@ public final class SessionLocal extends Session implements RollbackListener, Com
     private void endTransaction() {
         this.updates.clear();
         unlockAll();
-        if (this.idsToRelease != null) {
-            getDatabase().releaseDatabaseObjectIds(this.idsToRelease);
-            this.idsToRelease = null;
+        BitSet ids = this.idsToRelease;
+        this.idsToRelease = null;
+        if (ids != null) {
+            getDatabase().releaseDatabaseObjectIds(ids);
         }
         Tx tx = this.transaction;
         if (tx != null && !tx.allowNonRepeatableRead()) {
@@ -916,6 +935,11 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         beforeCommitOrRollback();
         rollbackTo(null, true);
         this.idsToRelease = null;
+        BitSet ids = this.idsToReleaseWhenRollback;
+        this.idsToReleaseWhenRollback = null;
+        if (ids != null) {
+            getDatabase().releaseDatabaseObjectIds(ids);
+        }
         try {
             boolean modified = cleanTempTables(false);
             if (this.autoCommitAtTransactionEnd) {

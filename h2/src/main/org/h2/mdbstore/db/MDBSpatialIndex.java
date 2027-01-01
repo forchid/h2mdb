@@ -37,7 +37,7 @@ import java.util.Iterator;
 import static org.h2.util.geometry.GeometryUtils.*;
 
 /**
- * This is an index based on a MDBRTreeMap.
+ * This is an index based on a MDBRTreeMap. Note this is a simple and incomplete implementation.
  */
 public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements SpatialIndex {
 
@@ -248,6 +248,17 @@ public final class MDBSpatialIndex extends MDBIndex<Spatial, Value> implements S
         return new SpatialKey(row.getKey(),
                 (float) env[MIN_X], (float) env[MAX_X],
                 (float) env[MIN_Y], (float) env[MAX_Y]);
+    }
+
+    /**
+     * Returns the estimated minimum bounding box that encloses all keys.
+     * The returned value may be incorrect.
+     *
+     * @param session the session
+     * @return the estimated minimum bounding box that encloses all keys, or null
+     */
+    public Value getEstimatedBounds(SessionLocal session) {
+        throw DbException.getUnsupportedException("Not implemented in MDBSpatialIndex");
     }
 
     private static class SpatialKeyIterator implements Iterator<Spatial>, AutoCloseable {

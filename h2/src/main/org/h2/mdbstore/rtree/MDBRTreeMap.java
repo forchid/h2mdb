@@ -8,10 +8,14 @@ package org.h2.mdbstore.rtree;
 import org.h2.mdbstore.MDBCursor;
 import org.h2.mdbstore.MDBMap;
 import org.h2.mdbstore.MDBStore;
+import org.h2.mode.DefaultNullOrdering;
 import org.h2.mvstore.rtree.Spatial;
 import org.h2.mvstore.rtree.SpatialDataType;
 import org.h2.mvstore.type.DataType;
+import org.h2.result.SortOrder;
+import org.lmdbjava.Env;
 
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -229,6 +233,36 @@ public class MDBRTreeMap<V> extends MDBMap.FilterMap<Spatial, V> {
         public Builder<V> valueType(DataType<? super V> valueType) {
             setValueType(valueType);
             return this;
+        }
+
+        @Override
+        public <B> Comparator<B> getComparator(Env<B> env) {
+            return (a, b) -> {
+                SpatialDataType keyType = (SpatialDataType)getKeyType();
+                Spatial ka = keyType.read(buffer(a));
+                Spatial kb = keyType.read(buffer(b));
+
+                if (keyType.compare(ka, kb) == 0) {
+                    return 0;
+                }
+                if (ka.isNull() || kb.isNull()) {
+                    return DefaultNullOrdering.LOW.compareNull(true, SortOrder.ASCENDING);
+                }
+
+                for (int i = 0; i < this.dimensions; i++) {
+                    float dma = ka.max(i) - kb.max(i);
+                    float dmi = ka.min(i) - kb.min(i);
+                    if (dma == 0 && dmi == 0) {
+                        continue;
+                    }
+                    if (dma <= 0) {
+                        return dma == 0? (dmi < 0? -1: 1): -1;
+                    } else {
+                        return 1;
+                    }
+                }
+                return 0;
+            };
         }
 
         @Override

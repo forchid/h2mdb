@@ -315,7 +315,7 @@ public class DefaultAuthenticator implements Authenticator {
                 final SessionLocal systemSession = database.getSystemSession();
                 systemSession.lock();
                 try {
-                    currentRole = new Role(database, database.allocateObjectId(), currentRoleName, false);
+                    currentRole = new Role(database, database.allocateObjectId(systemSession), currentRoleName, false);
                     database.addDatabaseObject(database.getSystemSession(), currentRole);
                     database.getSystemSession().commit(false);
                     updatedDb = true;

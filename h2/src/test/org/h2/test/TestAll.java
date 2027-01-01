@@ -112,9 +112,11 @@ import org.h2.test.jdbcx.TestDataSource;
 import org.h2.test.jdbcx.TestXA;
 import org.h2.test.jdbcx.TestXASimple;
 import org.h2.test.mdb.db.*;
+import org.h2.test.mdb.scripts.TestMDBScript;
 import org.h2.test.mdb.store.TestMDBSession;
 import org.h2.test.mdb.store.TestMDBStore;
 import org.h2.test.mdb.store.TestMDBTxIsolation;
+import org.h2.test.mdb.synth.TestMDBCrashAPI;
 import org.h2.test.mvcc.TestMvcc1;
 import org.h2.test.mvcc.TestMvcc2;
 import org.h2.test.mvcc.TestMvcc3;
@@ -1076,6 +1078,11 @@ kill -9 `jps -l | grep "org.h2.test." | cut -d " " -f 1`
             addTest(new TestMDBBackup());
             addTest(new TestMDBRunscript());
             addTest(new TestMDBDatabaseInfo());
+
+            // scripts
+            addTest(new TestMDBScript());
+            // synth
+            addTest(new TestMDBCrashAPI());
 
             runAddedTests(1);
         } finally {

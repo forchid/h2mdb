@@ -207,10 +207,17 @@ public final class MDBSecondaryIndex extends MDBIndex<SearchRow, Value> {
 
     @Override
     public Cursor findFirstOrLast(SessionLocal session, boolean first) {
-        MDBMap<SearchRow,Value> map = getMap(session);
-        SearchRow key = first? map.firstKey(): map.lastKey();
-        if (key.getValue(columnIds[0]) != ValueNull.INSTANCE) {
-            return new SingleRowCursor(this.mdbTable.getRow(session, key.getKey()));
+        try (MDBKeyCursor<SearchRow> cursor = getMap(session).keyIterator(null, !first)) {
+            while (cursor.hasNext()) {
+                SearchRow key = cursor.next();
+                if (key == null) {
+                    break;
+                }
+                if (key.getValue(this.columnIds[0]) != ValueNull.INSTANCE) {
+                    return new SingleRowCursor(this.mdbTable.getRow(session, key.getKey()));
+                }
+                // Note that `first` or `last` skips the `NULL`.
+            }
         }
         return SingleRowCursor.EMPTY;
     }

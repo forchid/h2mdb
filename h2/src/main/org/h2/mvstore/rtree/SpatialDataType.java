@@ -254,7 +254,7 @@ public class SpatialDataType extends BasicDataType<Spatial> {
      *
      * @param object the object to check
      * @param bounds the bounds
-     * @return true if a is completely inside b
+     * @return true if object is completely inside bounds
      */
     public boolean isInside(Spatial object, Spatial bounds) {
         if (object.isNull() || bounds.isNull()) {

@@ -445,7 +445,7 @@ public class AlterTableAlterColumn extends CommandWithColumns {
         // with the old table
         // still need a new id because using 0 would mean: the new table tries
         // to use the rows of the table 0 (the meta table)
-        int id = db.allocateObjectId();
+        int id = db.allocateObjectId(this.session);
         CreateTableData data = new CreateTableData();
         data.tableName = tempName;
         data.id = id;
