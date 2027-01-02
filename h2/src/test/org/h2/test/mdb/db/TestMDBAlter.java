@@ -32,6 +32,7 @@ public class TestMDBAlter extends TestMDBDb {
     public static void main(String... a) throws Exception {
         TestBase test = TestBase.createCaller().init();
         test.config.networked = true;
+        test.config.memory = false;
         test.config.lazy = true;
         test.testFromMain();
     }
@@ -53,6 +54,9 @@ public class TestMDBAlter extends TestMDBDb {
             testAlterTableAddColumnAfter();
             testAlterTableAddMultipleColumnsBefore();
             testAlterTableAddMultipleColumnsAfter();
+
+            testAlterTableAddColumnAfterInsert();
+            testAlterTableDropColumnAfterInsert();
         } finally {
             conn.close();
         }
@@ -239,6 +243,90 @@ public class TestMDBAlter extends TestMDBDb {
         assertTrue(rs.next());
         assertEquals("Y", rs.getString("COLUMN_NAME"));
         assertFalse(rs.next());
+        stat.execute("drop table T");
+    }
+
+    private void testAlterTableAddColumnAfterInsert() throws SQLException {
+        stat.execute("create table T(X varchar)");
+        stat.executeUpdate("insert into t(x) values('a'), ('b')");
+        try (ResultSet rs = stat.executeQuery("select x from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            assertFalse(rs.next());
+        }
+
+        stat.execute("alter table T add Y int after X");
+        try (ResultSet rs = stat.executeQuery("select x, y from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertFalse(rs.next());
+        }
+
+        stat.execute("alter table T add Z int default 1 after Y");
+        try (ResultSet rs = stat.executeQuery("select x, y, z from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertEquals(1, rs.getInt(3));
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertEquals(1, rs.getInt(3));
+            assertFalse(rs.next());
+        }
+
+        stat.execute("drop table T");
+    }
+
+    private void testAlterTableDropColumnAfterInsert() throws SQLException {
+        stat.execute("create table T(X varchar, Y int, Z int default 1)");
+        stat.executeUpdate("insert into t(x) values('a'), ('b')");
+        try (ResultSet rs = stat.executeQuery("select x, y, z from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertEquals(1, rs.getInt(3));
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertEquals(1, rs.getInt(3));
+            assertFalse(rs.next());
+        }
+
+        stat.execute("alter table T drop Z");
+        try (ResultSet rs = stat.executeQuery("select x, y from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            rs.getInt(2);
+            assertTrue("a", rs.wasNull());
+            assertFalse(rs.next());
+        }
+
+        stat.execute("alter table T drop column Y");
+        try (ResultSet rs = stat.executeQuery("select x from t order by x")) {
+            assertTrue(rs.next());
+            assertEquals("a", rs.getString(1));
+            assertTrue(rs.next());
+            assertEquals("b", rs.getString(1));
+            assertFalse(rs.next());
+        }
+
         stat.execute("drop table T");
     }
 

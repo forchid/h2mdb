@@ -55,7 +55,7 @@ public class AlterType extends AlterDomain {
     }
 
     private boolean copyDomain(Domain domain, Column column) {
-        column.setType(domain.getDataType());
+        column.setType(domain.getDataType(), true);
         return true;
     }
 
@@ -63,4 +63,5 @@ public class AlterType extends AlterDomain {
     public int getType() {
         return CommandInterface.ALTER_TYPE;
     }
+
 }

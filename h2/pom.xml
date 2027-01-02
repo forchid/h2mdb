@@ -49,7 +49,7 @@
     <jakarta.servlet.version>5.0.0</jakarta.servlet.version>
     <slf4j.version>2.0.7</slf4j.version>
     <nashorn.version>15.4</nashorn.version>
-    <lmdbjava.version>0.9.4</lmdbjava.version>
+    <lmdbjava.version>0.10.0</lmdbjava.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
 

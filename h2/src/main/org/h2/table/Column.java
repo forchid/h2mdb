@@ -20,6 +20,7 @@ import org.h2.expression.ExpressionVisitor;
 import org.h2.expression.ValueExpression;
 import org.h2.message.DbException;
 import org.h2.result.Row;
+import org.h2.result.RowFactory;
 import org.h2.schema.Domain;
 import org.h2.schema.Schema;
 import org.h2.schema.Sequence;
@@ -861,6 +862,30 @@ public final class Column implements HasSQL, Typed, ColumnTemplate {
         selectivity = source.selectivity;
         primaryKey = source.primaryKey;
         visible = source.visible;
+    }
+
+    public void setType(TypeInfo type, boolean updateRawFactory) {
+        setType(type);
+        if (updateRawFactory) {
+            // Note that the column type in rowFactory not sync with
+            // the new column type, so here need to sync it.
+            updateRowFactoryColumnType();
+        }
+    }
+
+    /**
+     * Update the raw factory column type for this column. Currently
+     * only support updating the column type `ENUM`.
+     * <p>
+     * Note that only adding new value for the type enum so using the newest
+     * version type always is correct for the new or old version data.
+     * </p>
+     *
+     * @throws IllegalArgumentException if the ext type of the column type not enum
+     */
+    private void updateRowFactoryColumnType() throws IllegalArgumentException {
+        RowFactory rowFactory = this.table.getRowFactory();
+        rowFactory.updateColumnType(this);
     }
 
 }

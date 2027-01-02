@@ -80,6 +80,7 @@ public class TestMDBScript extends TestMDBDb {
         CHECK_ORDERING = true;
         TestBase test = TestBase.createCaller().init();
         test.config.traceTest = true;
+        test.config.memory = true;
         test.testFromMain();
     }
 

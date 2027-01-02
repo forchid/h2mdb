@@ -23,7 +23,6 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import static java.nio.file.StandardOpenOption.*;
@@ -155,11 +154,11 @@ public class MDBStore implements AutoCloseable {
         try {
             failed = true;
             this.bufferClass = getBufferClass(builder.bufferProxy);
-            Env.Builder<?> eb = Env.create(builder.bufferProxy)
-                    .setMapSize(builder.mapSize)
-                    .setMaxDbs(builder.maxDbs)
-                    .setMaxReaders(builder.maxReaders);
-            File path = this.fileName == null ?
+            Env.Builder<?> eb = Env.builder(builder.bufferProxy)
+                    .mapSize(builder.mapSize)
+                    .maxDbs(builder.maxDbs)
+                    .maxReaders(builder.maxReaders);
+            File file = this.fileName == null ?
                     this.memFile : new File(this.fileName);
             List<EnvFlags> envFlags = new ArrayList<>(4);
             envFlags.add(EnvFlags.MDB_NOSUBDIR);
@@ -170,7 +169,8 @@ public class MDBStore implements AutoCloseable {
             if (builder.noSync || !isPersistent()) {
                 envFlags.add(EnvFlags.MDB_NOSYNC);
             }
-            this.env = eb.open(path, envFlags.toArray(new EnvFlags[0]));
+            this.env = eb.flags(envFlags.toArray(new EnvFlags[0]))
+                    .open(file.toPath());
             failed = false;
         } finally {
             if (failed) cleanup();
@@ -726,11 +726,10 @@ public class MDBStore implements AutoCloseable {
                                                        boolean internal, Env<B> env) {
         Map<String, Object> c = new HashMap<>();
         c.put("name", name);
-        byte[] nbs = name.getBytes(StandardCharsets.UTF_8);
 
         DataTypeWrapper<K> keyTypeWrapper;
-        Comparator<B> comparator = builder.getComparator(env);
-        if (comparator == null) {
+        Comparator<B> comparator, cmp = builder.getComparator(env);
+        if (cmp == null) {
             keyTypeWrapper = new DataTypeWrapper<>();
             comparator = (a, b) -> {
                 DataType<K> keyType = keyTypeWrapper.dataType;
@@ -739,6 +738,7 @@ public class MDBStore implements AutoCloseable {
                 return keyType.compare(ka, kb);
             };
         } else {
+            comparator = cmp;
             keyTypeWrapper = null;
         }
 
@@ -777,10 +777,14 @@ public class MDBStore implements AutoCloseable {
                 @SuppressWarnings("unchecked")
                 M m = (M)getMap(name); // Check again!
                 if (m == null) {
-                    boolean nativeCb = true;
-                    Dbi<B> dbi;
-                    if (readOnly) dbi = env.openDbi(tx, nbs, comparator, nativeCb);
-                    else dbi = env.openDbi(tx, nbs, comparator, nativeCb, DbiFlags.MDB_CREATE);
+                    DbiBuilder.Stage3<B> stage3 = env.dbiBuilder()
+                            .name(name)
+                            .callbackComparator((dbiFlagSet) -> comparator)
+                            .txn(tx);
+                    if (!readOnly) {
+                        stage3.flags(DbiFlags.MDB_CREATE);
+                    }
+                    Dbi<B> dbi = stage3.open();
                     c.put("dbi", dbi);
                     if (!internal) {
                         ByteBuffer kvKeyBuffer = getMapKeyValueRegistrationKeys(name);
@@ -1272,7 +1276,7 @@ public class MDBStore implements AutoCloseable {
             if (normalShutdown && allowedCompactionTime != 0) {
                 File tempFile = removeTempFile();
                 if (tempFile != null) {
-                    this.env.copy(tempFile, CopyFlags.MDB_CP_COMPACT);
+                    this.env.copy(tempFile.toPath(), CopyFlags.MDB_CP_COMPACT);
                     tempName = tempFile.getAbsolutePath();
                 }
             }

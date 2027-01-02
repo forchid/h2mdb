@@ -8,11 +8,9 @@ package org.h2.result;
 import org.h2.engine.CastDataProvider;
 import org.h2.mvstore.db.RowDataType;
 import org.h2.store.DataHandler;
+import org.h2.table.Column;
 import org.h2.table.IndexColumn;
-import org.h2.value.CompareMode;
-import org.h2.value.TypeInfo;
-import org.h2.value.Typed;
-import org.h2.value.Value;
+import org.h2.value.*;
 
 /**
  * Creates rows.
@@ -72,8 +70,20 @@ public abstract class RowFactory {
 
     public abstract TypeInfo[] getColumnTypes();
 
-    public abstract int getColumnCount();
+    /**
+     * Update the row factory column type with the column c. Currently
+     * only support updating the column type `ENUM`.
+     * <p>
+     * Note that only adding new value for enum so using the newest
+     * version type always is correct for the new or old version data.
+     * </p>
+     *
+     * @param c the column
+     * @throws IllegalArgumentException if the ext type of the column type not enum
+     */
+    public abstract void updateColumnType(Column c) throws IllegalArgumentException;
 
+    public abstract int getColumnCount();
 
     /**
      * Default implementation of row factory.
@@ -193,8 +203,21 @@ public abstract class RowFactory {
         }
 
         @Override
+        public void updateColumnType(Column c) throws IllegalArgumentException {
+            TypeInfo type = c.getType();
+            ExtTypeInfo extType = type.getExtTypeInfo();
+            if (extType instanceof ExtTypeInfoEnum) {
+                int i = c.getColumnId();
+                this.columnTypes[i] = c.getType();
+            } else {
+                throw new IllegalArgumentException(extType + "");
+            }
+        }
+
+        @Override
         public int getColumnCount() {
             return columnCount;
         }
     }
+
 }

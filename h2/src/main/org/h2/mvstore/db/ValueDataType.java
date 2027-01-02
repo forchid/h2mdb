@@ -680,7 +680,8 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
         case ENUM: {
             int ordinal = readVarInt(buff);
             if (columnType != null) {
-                return ((ExtTypeInfoEnum) columnType.getExtTypeInfo()).getValue(ordinal, provider);
+                ExtTypeInfoEnum extType = (ExtTypeInfoEnum) columnType.getExtTypeInfo();
+                return extType.getValue(ordinal, provider);
             }
             return ValueInteger.get(ordinal);
         }
@@ -763,7 +764,8 @@ public final class ValueDataType extends BasicDataType<Value> implements Statefu
             if (type >= INT_0_15 && type < INT_0_15 + 16) {
                 int i = type - INT_0_15;
                 if (columnType != null && columnType.getValueType() == Value.ENUM) {
-                    return ((ExtTypeInfoEnum) columnType.getExtTypeInfo()).getValue(i, provider);
+                    ExtTypeInfoEnum extType = (ExtTypeInfoEnum)columnType.getExtTypeInfo();
+                    return extType.getValue(i, provider);
                 }
                 return ValueInteger.get(i);
             } else if (type >= BIGINT_0_7 && type < BIGINT_0_7 + 8) {

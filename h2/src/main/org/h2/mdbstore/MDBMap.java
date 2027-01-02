@@ -637,7 +637,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         private <B> CursorIterable<B> iterateAtMost(Dbi<B> dbi, K key) {
-            KeyRange<B> r = KeyRange.atMost(writeKey(key, dbi));
+            B stop = writeKey(key, dbi);
+            KeyRange<B> r = KeyRange.builder().stopInclusive(stop).build();
             Txn<B> tx = currentTxn(dbi);
             return dbi.iterate(tx, r);
         }
@@ -859,15 +860,14 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
                 return null;
             }
 
-            KeyRange<B> keyRange;
-            if (min) {
-                if (excluding) keyRange = KeyRange.greaterThanBackward(writeKey(key, dbi));
-                else keyRange = KeyRange.atLeastBackward(writeKey(key, dbi));
-            } else {
-                if (excluding) keyRange = KeyRange.greaterThan(writeKey(key, dbi));
-                else keyRange = KeyRange.atLeast(writeKey(key, dbi));
-            }
-            try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange)) {
+            KeyRange<B> r;
+            B start = writeKey(key, dbi);
+            KeyRange.Builder b = KeyRange.builder();
+            if (min) b.reverse();
+            if (excluding) r = b.startExclusive(start).build();
+            else r = b.startInclusive(start).build();
+
+            try (CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), r)) {
                 for (CursorIterable.KeyVal<B> kv: cursor) {
                     return readKey(kv.key());
                 }
@@ -887,27 +887,26 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
                 return new MDBCursor<>(onlyKey);
             }
 
-            KeyRange<B> keyRange;
+            KeyRange<B> range;
             if (from == null && to == null) {
-                keyRange = reverse? KeyRange.allBackward():
-                                    KeyRange.all();
+                range = reverse? KeyRange.allBackward(): KeyRange.all();
             } else if (from == null) {
                 B toBytes = writeKey(to, dbi);
-                keyRange = reverse? KeyRange.atMostBackward(toBytes):
-                                    KeyRange.atMost(toBytes);
+                KeyRange.Builder b = KeyRange.builder();
+                if (reverse) b = b.reverse();
+                range = b.stopInclusive(toBytes).build();
             } else {
                 B fromBytes = writeKey(from, dbi);
-                if (to == null) {
-                    keyRange = reverse? KeyRange.atLeastBackward(fromBytes):
-                                        KeyRange.atLeast(fromBytes);
-                } else {
+                KeyRange.RangeBuilder<B> b = KeyRange.builder().startInclusive(fromBytes);
+                if (reverse) b = b.reverse();
+                if (to != null) {
                     B toBytes = writeKey(to, dbi);
-                    keyRange = reverse? KeyRange.closedBackward(fromBytes, toBytes):
-                                        KeyRange.closed(fromBytes, toBytes);
+                    b = b.stopInclusive(toBytes);
                 }
+                range = b.build();
             }
 
-            CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), keyRange);
+            CursorIterable<B> cursor = dbi.iterate(currentTxn(dbi), range);
             boolean failed = true;
             try {
                 MDBCursor<K, V> c = new MDBCursor<>(this, cursor, onlyKey);
@@ -962,7 +961,8 @@ public abstract class MDBMap<K, V> extends AbstractMap<K, V> implements StoreMap
         }
 
         void setStateBit(int stateBit, boolean isSet) {
-            this.stateFlags = calcNewState(this.stateFlags, stateBit, isSet);
+            int stateFlags = this.stateFlags;
+            this.stateFlags = calcNewState(stateFlags, stateBit, isSet);
         }
 
         /**
