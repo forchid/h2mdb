@@ -453,6 +453,10 @@ public final class Database implements DataHandler, CastDataProvider {
         return store;
     }
 
+    boolean useMVCCStore() {
+        return (this.store instanceof Store);
+    }
+
     public long getModificationDataId() {
         return modificationDataId.get();
     }

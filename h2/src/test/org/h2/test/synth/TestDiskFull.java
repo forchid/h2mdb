@@ -28,7 +28,12 @@ public class TestDiskFull extends TestDb {
      * @param a ignored
      */
     public static void main(String... a) throws Exception {
-        TestBase.createCaller().init().testFromMain();
+        for (int i = 0; i < 3; i++) {
+            TestBase test = TestBase.createCaller().init();
+            test.config.networked = true;
+            test.config.lazy = true;
+            test.testFromMain();
+        }
     }
 
     @Override

@@ -1951,7 +1951,7 @@ public final class SessionLocal extends Session implements RollbackListener, Com
         Tx tx = getTransaction();
         if (tx != null) {
             HashSet<StoreMap<Object,VersionedValue<Object>>> maps = new HashSet<>();
-            if (command != null) {
+            if (command != null && getDatabase().useMVCCStore()) {
                 Set<DbObject> dependencies = command.getDependencies();
                 switch (tx.getIsolationLevel()) {
                 case SNAPSHOT:
