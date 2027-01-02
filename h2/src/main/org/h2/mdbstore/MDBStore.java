@@ -12,6 +12,7 @@ import org.h2.mvstore.type.*;
 import org.h2.store.fs.FilePath;
 import org.h2.store.fs.FileUtils;
 import org.h2.util.IOUtils;
+import org.h2.util.Utils;
 import org.lmdbjava.*;
 
 import java.io.File;
@@ -416,8 +417,15 @@ public class MDBStore implements AutoCloseable {
      * Start a new thread-bound transaction, commit the old transaction if it's existing.
      *
      * @param readOnly the readonly flag
+     * @throws UnsupportedOperationException if start a write transaction
+     * in virtual thread (use {@link #openSession(boolean)} instead)
      */
-    public void begin(boolean readOnly) {
+    public void begin(boolean readOnly) throws UnsupportedOperationException {
+        if (!readOnly && Utils.isVirtualThread()) {
+            String s = "Start a write transaction in virtual thread (use openSession() instead)";
+            throw new UnsupportedOperationException(s);
+        }
+
         LocalTxn local = this.localTxn.get();
         if (local != null) {
             commit();

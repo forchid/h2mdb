@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static org.h2.util.Utils.startVirtualThread;
+
 /**
  * Tests the MDBSession.
  */
@@ -91,6 +93,8 @@ public class TestMDBSession extends TestMDBBase {
         testSavepoint(1);
         testSavepoint(10);
         testWriteThreadAliveWhenError();
+
+        testVirtualThread();
 
         // longer running tests
         testLargerThan2G();
@@ -1598,6 +1602,83 @@ public class TestMDBSession extends TestMDBBase {
             store.closeImmediately();
         }
         FileUtils.delete(fileName);
+    }
+
+    private void testVirtualThread() throws Exception {
+        if (getJavaVersion() < 21) {
+            return;
+        }
+
+        String fileName = prepareFile();
+        try (MDBStore store = MDBStore.open(fileName)) {
+            List<Thread> threads = new ArrayList<>();
+            String valuePrefix = "Foo-foo-foo-foo-foo-foo-foo-foo-foo-foo-";
+            int c = 100, b = 10;
+            try {
+                for (int i = 0; i < c; i++) {
+                    int k = i;
+                    Thread t = startVirtualThread(() -> {
+                        try (MDBSession sess = store.openSession()) {
+                            Map<Integer, String> map = sess.openMap("test");
+                            int n = (k + 1) * b;
+                            for (int j = k * b; j < n; j++) {
+                                try {
+                                    map.put(j, valuePrefix + j);
+                                    assertEquals(valuePrefix + j, map.get(j));
+                                } finally {
+                                    sess.commit();
+                                }
+                            }
+                        }
+                    });
+                    threads.add(t);
+                }
+            } finally {
+                for (Thread t: threads) {
+                    t.join();
+                }
+            }
+            try (MDBSession sess = store.openSession()){
+                Map<Integer, String> map = sess.openMap("test");
+                assertEquals(c * b, map.size());
+                sess.commit();
+            }
+
+            try {
+                threads.clear();
+                for (int i = 0; i < c; i++) {
+                    int k = i;
+                    Thread t = startVirtualThread(() -> {
+                        try (MDBSession sess = store.openSession()) {
+                            Map<Integer, String> map = sess.openMap("test");
+                            int n = (k + 1) * b;
+                            for (int j = k * b; j < n; j++) {
+                                try {
+                                    if (k % 3 == 0 || j % 5 == 0) {
+                                        map.put(j, valuePrefix + j);
+                                    }
+                                    if (k % 6 == 0 || j % 10 == 0) {
+                                        Thread.yield();
+                                    }
+                                    assertEquals(valuePrefix + j, map.get(j));
+                                } finally {
+                                    sess.commit();
+                                }
+                            }
+                        }
+                    });
+                    threads.add(t);
+                }
+            } finally {
+                for (Thread t: threads) {
+                    t.join();
+                }
+            }
+            try (MDBSession sess = store.openSession()) {
+                Map<Integer, String> map = sess.openMap("test");
+                assertEquals(c * b, map.size());
+            }
+        }
     }
 
     /**

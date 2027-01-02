@@ -8,6 +8,9 @@ package org.h2.util;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.OperatingSystemMXBean;
@@ -18,12 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -44,8 +42,114 @@ public class Utils {
 
     private static final HashMap<String, byte[]> RESOURCES = new HashMap<>();
 
+    private static final int JAVA_VERSION;
+
+    private static final MethodHandle THREAD_IS_VIRTUAL;
+    private static final MethodHandle START_VIRTUAL_THREAD;
+
+    static {
+        {
+            String s = System.getProperty("java.version");
+            int i = s.indexOf('.');
+            if (i == -1) {
+                String e = "The property java.version malformed: "+ s;
+                throw new ExceptionInInitializerError(e);
+            } else {
+                int v = Integer.parseInt(s.substring(0, i));
+                if (v > 1) {
+                    JAVA_VERSION = v;
+                } else {
+                    int j = s.indexOf('.', ++i);
+                    if (j == -1) {
+                        String e = "The property java.version malformed: "+ s;
+                        throw new ExceptionInInitializerError(e);
+                    } else {
+                        JAVA_VERSION = Integer.parseInt(s.substring(i, j));
+                    }
+                }
+            }
+        }
+
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        if (JAVA_VERSION >= 21) {
+            MethodHandle methodHandle;
+            try {
+                MethodType methodType = MethodType.methodType(boolean.class);
+                methodHandle = lookup.findVirtual(Thread.class, "isVirtual", methodType);
+            } catch (NoSuchMethodException ignore) {
+                methodHandle = null;
+            } catch (IllegalAccessException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+            THREAD_IS_VIRTUAL = methodHandle;
+        } else {
+            THREAD_IS_VIRTUAL = null;
+        }
+
+        if (JAVA_VERSION >= 21) {
+            MethodHandle methodHandle;
+            try {
+                MethodType methodType = MethodType.methodType(Thread.class, Runnable.class);
+                methodHandle = lookup.findStatic(Thread.class, "startVirtualThread", methodType);
+            } catch (NoSuchMethodException ignore) {
+                methodHandle = null;
+            } catch (IllegalAccessException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+            START_VIRTUAL_THREAD = methodHandle;
+        } else {
+            START_VIRTUAL_THREAD = null;
+        }
+    }
+
     private Utils() {
         // utility class
+    }
+
+    /**
+     * The java version.
+     * @return 9+ if java 9+, 0 ~ 8 if java 1.0 ~ 1.8.
+     */
+    public static int getJavaVersion() {
+        return JAVA_VERSION;
+    }
+
+    /**
+     * Whether the current thread is virtual (on Java 21+) or not.
+     *
+     * @return true if the current thread is virtual, otherwise false
+     * @throws RuntimeException if failed
+     */
+    public static boolean isVirtualThread() throws RuntimeException {
+        if (THREAD_IS_VIRTUAL == null) {
+            return false;
+        }
+
+        try {
+            Thread cur = Thread.currentThread();
+            return (boolean) THREAD_IS_VIRTUAL.invokeExact(cur);
+        } catch (Throwable e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Start a virtual thread (on Java 21+) for executing the task.
+     *
+     * @param task the task
+     * @return the virtual thread
+     * @throws IllegalStateException if virtual thread not available
+     * @throws RuntimeException if failed
+     */
+    public static Thread startVirtualThread(Runnable task) throws IllegalStateException, RuntimeException {
+        if (START_VIRTUAL_THREAD == null) {
+            throw new IllegalStateException("Virtual thread not available");
+        }
+        try {
+            return (Thread) START_VIRTUAL_THREAD.invoke(task);
+        } catch (Throwable e) {
+            throw new RuntimeException(e);
+        }
     }
 
     /**

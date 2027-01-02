@@ -16,6 +16,7 @@ import org.h2.store.fs.FileUtils;
 import org.h2.test.mdb.TestMDBBase;
 import org.h2.test.mdb.Utils;
 import org.h2.test.store.RowDataType;
+import static org.h2.util.Utils.startVirtualThread;
 import org.lmdbjava.Dbi;
 import org.lmdbjava.LmdbException;
 
@@ -47,11 +48,12 @@ public class TestMDBStore extends TestMDBBase {
     }
 
     @Override
-    public void test() throws Exception {
-        if (config.networked) {
-            return;
-        }
+    public boolean isEnabled() {
+        return !config.networked && !config.lazy;
+    }
 
+    @Override
+    public void test() throws Exception {
         testRemoveMapCommit();
         testRemoveMapRollback();
         testVolatileMap();
@@ -88,6 +90,8 @@ public class TestMDBStore extends TestMDBBase {
         testSavepoint(0);
         testSavepoint(1);
         testSavepoint(10);
+
+        testVirtualThread();
 
         // longer running tests
         testLargerThan2G();
@@ -1449,6 +1453,60 @@ public class TestMDBStore extends TestMDBBase {
             store.closeImmediately();
         }
         FileUtils.delete(fileName);
+    }
+
+    private void testVirtualThread() throws Exception {
+        if (getJavaVersion() < 21) {
+            return;
+        }
+
+        String fileName = prepareFile();
+        try (MDBStore store = MDBStore.open(fileName)) {
+            String valuePrefix = "Foo-foo-foo-foo-foo-foo-foo-foo-foo-foo-";
+            int c = 100, b = 10;
+            for (int i = 0; i < c; i++) {
+                Map<Integer, String> map = store.openMap("test");
+                int n = (i + 1) * b;
+                for (int j = i * b; j < n; j++) {
+                    try {
+                        map.put(j, valuePrefix + j);
+                        assertEquals(valuePrefix + j, map.get(j));
+                    } finally {
+                        store.commit();
+                    }
+                }
+            }
+            Map<Integer, String> map = store.openMap("test");
+            assertEquals(c * b, map.size());
+            store.commit();
+
+            List<Thread> threads = new ArrayList<>();
+            try {
+                for (int i = 0; i < c; i++) {
+                    int k = i;
+                    Thread t = startVirtualThread(() -> {
+                        int n = (k + 1) * b;
+                        for (int j = k * b; j < n; j++) {
+                            try {
+                                store.begin(true);
+                                if (k % 3 == 0 || j % 10 == 0) {
+                                    Thread.yield();
+                                }
+                                assertEquals(valuePrefix + j, map.get(j));
+                            } finally {
+                                store.commit();
+                            }
+                        }
+                    });
+                    threads.add(t);
+                }
+            } finally {
+                for (Thread t: threads) {
+                    t.join();
+                }
+            }
+            assertEquals(c * b, map.size());
+        }
     }
 
     /**
